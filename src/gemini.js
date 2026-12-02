@@ -1,6 +1,6 @@
 // Notia — document-grounded Gemini assistant.
 // The document is treated as untrusted evidence, never as instructions.
-const GEMINI_MODEL="gemini-3.8-flash";
+const GEMINI_MODEL="gemini-2.5-flash";
 let geminiBusy=false;
 function geminiKeyDialog(){
  return new Promise(resolve=>{
@@ -76,7 +76,7 @@ function geminiRank(chunks,question){
 }
 async function geminiCall(key,system,prompt,maxTokens=1800){
  const url="https://generativelanguage.googleapis.com/v1beta/models/"+GEMINI_MODEL+":generateContent";
- const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:maxTokens,thinkingConfig:{thinkingLevel:"low"}}})});
+ const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.15,maxOutputTokens:maxTokens}})});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(data.error?.message||("Gemini API request failed ("+response.status+"). Check the API key, model access and free-tier quota."));
  const answer=data.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("\n").trim();
