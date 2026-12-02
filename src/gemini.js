@@ -91,7 +91,6 @@ async function geminiAnswer(question){
  if(chapter){
   const n=+chapter[1],exact=chunks.filter(c=>new RegExp("(chapter|chapitre|section)\\s*"+n+"\\b","i").test(c.title));
   if(exact.length)chosen=exact;
-  else if(chunks.length>1&&n<=chunks.length)chosen=[chunks[n-1]];
   else throw Error("I cannot identify chapter "+n+" in this document's structure. The document may not contain a chapter heading or table of contents.");
  }else chosen=chunks.length<=6?chunks:geminiRank(chunks,question);
  if(!chosen.length)throw Error("I cannot find relevant passages in this document to answer that question. Try using a name, phrase or chapter title from the text.");
