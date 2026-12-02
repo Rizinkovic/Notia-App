@@ -24,8 +24,8 @@ flowchart LR
 | `src-tauri/src/main.rs` | save dialog, file read, LAN server, Bluetooth launcher, tray, autostart, close-to-tray |
 
 ## 4. Data model (one JSON document, per-user, offline)
-`{lang, theme, tour, cats[{id,name}], notes[{id,cat,title,html,ts}], todos[{id,text,due,done}], lib{secs, books[{id,path,name,page,max,total,secs}]}}`
-Autosave on every change. PDFs are never copied: the library stores their path, last page, furthest page (`max`, used for percent read), and seconds read (counted only while the viewer is open and the window focused). 10 books max.
+`{lang, theme, tour, cats[{id,name}], notes[{id,cat,title,html,ts}], todos[{id,text,due,done}], geminiApiKey?, lib{secs, books[{id,path,name,page,max,total,secs}]}}`
+Autosave on every change. Library source files are never copied: the library stores their path, last page, furthest page (`max`, used for percent read), and seconds read (counted only while the viewer is open and the window focused). 10 books max.
 
 ## 5. Key decisions
 - **Reminders** run in a 15 s timer; closing the window hides it to the tray and the optional "Start with Windows" setting keeps reminders alive after reboot. Quit from the tray menu.
@@ -33,12 +33,12 @@ Autosave on every change. PDFs are never copied: the library stores their path, 
 - **PDF export** is a built-in text-only writer (Latin-1). For images or exact styling use Print, then "Microsoft Print to PDF".
 - **Security:** strict CSP, no remote scripts, the share server stops when its dialog closes, and nothing leaves the PC unless the user shares it.
 
-## 6. Build workflow
+## 6. Document reading and Gemini\nDOCX files are opened from the Windows shell context menu or the library. The current DOCX reader extracts `word/document.xml` from the Office Open XML package and renders paragraphs, basic bold/italic/underline, heading styles and tables. Embedded media, tracked changes, footnotes, complex numbering and layout fidelity are not implemented.\n\nGemini is optional and uses the user's own API key with `gemini-3.8-flash`. The client extracts text from the open document, labels page/section evidence, selects relevant chunks for questions, and uses staged summaries for long documents. The system instruction treats document excerpts as untrusted evidence and forbids outside knowledge; this reduces but cannot eliminate model hallucinations. Scanned PDFs without a text layer need OCR (not included). The key is stored in the local Notia database; the existing app-lock feature encrypts the database at rest when enabled. Text and prompts are transmitted to Google's API; users must review Google's terms and free-tier data-use policy before sending sensitive material.\n\n## 7. Build workflow
 1. `npm install` 2. `npm run vendor` (PDF engine) 3. `npm run icons` (from `src/icon.svg`) 4. `npm run build` → `src-tauri/target/release/bundle/nsis/*.exe`.
 CI does all four on `windows-latest` (`.github/workflows/build.yml`, run manually or push a `v*` tag).
 
-## 7. Test checklist
-Install on Windows 10 and 11; create/delete categories; paste code and images; export all formats and open them in Word/Reader; reminder with window hidden; Wi-Fi share from a phone; Bluetooth wizard; add 10 PDFs, close and reopen to check page/percent/time; FR/EN and dark/light.
+## 8. Test checklist
+Install on Windows 10 and 11; create/delete categories; paste code and images; export all formats and open them in Word/Reader; reminder with window hidden; Wi-Fi share from a phone; Bluetooth wizard; add PDFs, EPUBs, MOBI and DOCX; test DOCX headings/tables and Windows context menu; verify Gemini API-key setup, document-grounded Q&A, chapter/whole-book summaries and Notes/PDF export; close and reopen to check page/percent/time; FR/EN and dark/light.
 
-## 8. Roadmap
+## 9. Roadmap
 Full-fidelity PDF export, QR code for Wi-Fi share, SQLite storage and sync format for the mobile app, note encryption, backup/restore, PDF text search.
