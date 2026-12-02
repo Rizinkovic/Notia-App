@@ -36,7 +36,7 @@ async function geminiDocumentChunks(){
  R.geminiChunks=(async()=>{
   let sections=[];
   if(R.kind==="pdf"){
-   const pages=[];
+   await R.tocReady?.catch(()=>{});\n   const pages=[];
    for(let n=1;n<=R.doc.numPages;n++){
     const page=await R.doc.getPage(n),tc=await page.getTextContent();
     pages.push({title:"Page "+n,text:tc.items.map(x=>x.str).join(" ").replace(/\s+/g," ").trim()});
@@ -71,11 +71,11 @@ function geminiRank(chunks,question){
  const stop=new Set("the and for that with this from what when where which who why how about does have into your you are was were has had not can could would should their there them then than book document chapter summarize summary please tell explain".split(" "));
  const words=(question.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[]).filter(w=>!stop.has(w));
  if(!words.length)return chunks.slice(0,5);
- return chunks.map(c=>{const body=(c.title+" "+c.text).toLowerCase();let score=0;for(const w of words){const re=new RegExp("\\b"+w.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\$&")+"\\b","g");score+=(body.match(re)||[]).length}return{c,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.c);
+ return chunks.map(c=>{const body=(c.title+" "+c.text).toLowerCase();let score=0;for(const w of words){const re=new RegExp("\\b"+w.replace(/[.*+?^${}()|[\\]\\]/g,"\\w.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\$&")")+"\\b","g");score+=(body.match(re)||[]).length}return{c,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.c);
 }
 async function geminiCall(key,system,prompt,maxTokens=1800){
  const url="https://generativelanguage.googleapis.com/v1beta/models/"+GEMINI_MODEL+":generateContent";
- const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.15,maxOutputTokens:maxTokens,thinkingConfig:{thinkingLevel:"low"}}})});
+ const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:maxTokens,thinkingConfig:{thinkingLevel:"low"}}})});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(data.error?.message||("Gemini API request failed ("+response.status+"). Check the API key, model access and free-tier quota."));
  const answer=data.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("\n").trim();
@@ -92,7 +92,7 @@ async function geminiAnswer(question){
   if(exact.length)chosen=exact;
   else throw Error("I cannot identify chapter "+n+" in this document's structure. The document may not contain a chapter heading or table of contents.");
  }else chosen=chunks.length<=6?chunks:geminiRank(chunks,question);
- if(!chosen.length)throw Error("There is no extractable text for that part of the document.");
+ if(!chosen.length)throw Error("I cannot find relevant passages in this document to answer that question. Try using a name, phrase or chapter title from the text.");
  const evidence=chosen.map(c=>"["+c.source+" | "+c.title+"]\n"+c.text).join("\n\n---\n\n");
  return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\n"+evidence+"\n\nUSER QUESTION:\n"+question+"\n\nAnswer using only these excerpts and cite the relevant source labels. If unsupported, say so clearly.",2200);
 }
