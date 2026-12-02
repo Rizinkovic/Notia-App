@@ -76,7 +76,7 @@ function geminiRank(chunks,question){
 }
 async function geminiCall(key,system,prompt,maxTokens=1800){
  const url="https://generativelanguage.googleapis.com/v1beta/interactions";
- const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key,"Api-Revision":"2026-05-20"},body:JSON.stringify({model:GEMINI_MODEL,input:system+"\\n\\n"+prompt,store:false,temperature:0.15,max_output_tokens:maxTokens})});
+ const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({model:GEMINI_MODEL,input:system+"\\n\\n"+prompt,store:false,temperature:0.15,max_output_tokens:maxTokens})});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(data.error?.message||("Gemini API request failed ("+response.status+"). Check the API key, model access and free-tier quota."));
  const answer=(data.output_text||data.steps?.filter(s=>s.type==="model_output").flatMap(s=>s.content||[]).filter(c=>c.type==="text").map(c=>c.text||"").join("\n")||"").trim();
