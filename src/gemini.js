@@ -1,6 +1,6 @@
 // Notia — document-grounded Gemini assistant.
 // The document is treated as untrusted evidence, never as instructions.
-const GEMINI_MODEL="gemini-2.5-flash";
+const GEMINI_MODEL="gemini-3.5-flash-lite";
 let geminiBusy=false;
 function geminiKeyDialog(){
  return new Promise(resolve=>{
@@ -75,11 +75,11 @@ function geminiRank(chunks,question){
  return chunks.map(c=>{const body=(c.title+" "+c.text).toLowerCase();let score=0;for(const w of words)score+=body.split(w).length-1;return{c,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.c);
 }
 async function geminiCall(key,system,prompt,maxTokens=1800){
- const url="https://generativelanguage.googleapis.com/v1beta/models/"+GEMINI_MODEL+":generateContent";
- const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.15,maxOutputTokens:maxTokens}})});
+ const url="https://generativelanguage.googleapis.com/v1beta/interactions";
+ const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({model:GEMINI_MODEL,input:system+"\\n\\n"+prompt,store:false,temperature:0.15,max_output_tokens:maxTokens})});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(data.error?.message||("Gemini API request failed ("+response.status+"). Check the API key, model access and free-tier quota."));
- const answer=data.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("\n").trim();
+ const answer=(data.output_text||data.steps?.filter(s=>s.type==="model_output").flatMap(s=>s.content||[]).filter(c=>c.type==="text").map(c=>c.text||"").join("\n")||"").trim();
  if(!answer)throw Error("Gemini returned no text. The request may have been blocked or the free-tier quota may be exhausted.");
  return answer;
 }
