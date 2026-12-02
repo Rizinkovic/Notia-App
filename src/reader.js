@@ -34,16 +34,16 @@ async function loadDocx(path){
  const z=unzip(new Uint8Array(await I("read_file",{path}))),xml=X_L(await z.text("word/document.xml")),W="http://schemas.openxmlformats.org/wordprocessingml/2006/main",body=xml.getElementsByTagNameNS(W,"body")[0];
  if(xml.querySelector("parsererror")||!body)throw Error("This DOCX document is damaged or unsupported.");
  const get=(el,n)=>el?.getElementsByTagNameNS(W,n)[0],safe=s=>esc(String(s??"")),blocks=[],plain=[],toc=[],sections=[];let current={title:"Document",parts:[]},hno=0;
- const runs=p=>[...p.children].filter(r=>r.localName=="r").map(r=>{const tx=[...r.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("")+(get(r,"tab")?"\\t":"")+(get(r,"br")?"\\n":"");if(!tx)return "";const pr=get(r,"rPr"),b=!!get(pr,"b"),i=!!get(pr,"i"),u=!!get(pr,"u");return(b?"<strong>":"")+(i?"<em>":"")+(u?"<u>":"")+safe(tx)+(u?"</u>":"")+(i?"</em>":"")+(b?"</strong>":"")}).join("");
+ const runs=p=>[...p.children].filter(r=>r.localName=="r").map(r=>{const tx=[...r.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("")+(get(r,"tab")?"\t":"")+(get(r,"br")?"\n":"");if(!tx)return "";const pr=get(r,"rPr"),b=!!get(pr,"b"),i=!!get(pr,"i"),u=!!get(pr,"u");return(b?"<strong>":"")+(i?"<em>":"")+(u?"<u>":"")+safe(tx)+(u?"</u>":"")+(i?"</em>":"")+(b?"</strong>":"")}).join("");
  for(const node of [...body.children]){
   if(node.localName=="p"){const tx=[...node.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("");if(!tx.trim()){blocks.push("<p></p>");plain.push("");continue}
-   const style=get(get(node,"pPr"),"pStyle")?.getAttributeNS(W,"val")||"",m=style.match(/heading\\s*([1-6])/i),level=m?+m[1]:/^(title|subtitle)$/i.test(style)?1:0,tag=level?"h"+level:"p",id=level?"docx-heading-"+(++hno):"";
-   if(level){toc.push({t:tx.trim(),u:0,f:id,d:level-1});if(level==1){if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\\n")});current={title:tx.trim(),parts:[]}}}
+   const style=get(get(node,"pPr"),"pStyle")?.getAttributeNS(W,"val")||"",m=style.match(/heading\s*([1-6])/i),level=m?+m[1]:/^(title|subtitle)$/i.test(style)?1:0,tag=level?"h"+level:"p",id=level?"docx-heading-"+(++hno):"";
+   if(level){toc.push({t:tx.trim(),u:0,f:id,d:level-1});if(level==1){if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\n")});current={title:tx.trim(),parts:[]}}}
    current.parts.push(tx);plain.push(tx);blocks.push("<"+tag+(id?' id="'+id+'"':"")+">"+(runs(node)||safe(tx))+"</"+tag+">");
   }else if(node.localName=="tbl"){const rows=[...node.getElementsByTagNameNS(W,"tr")].map(tr=>"<tr>"+[...tr.children].filter(c=>c.localName=="tc").map(tc=>"<td>"+[...tc.getElementsByTagNameNS(W,"p")].map(p=>runs(p)||safe([...p.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join(""))).join("<br>")+"</td>").join("")+"</tr>");if(rows.length){blocks.push("<table><tbody>"+rows.join("")+"</tbody></table>");plain.push("[Table] "+rows.join(" ").replace(/<[^>]+>/g," "))}}
  }
- if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\\n")});const all=plain.join("\\n").trim();if(!all)throw Error("No readable text was found in this DOCX file.");
- return{n:1,txt:[all],toc,sections,title:path.split(/[\\\\/]/).pop().replace(/\\.docx$/i,""),cover:null,ch:async()=>({h:blocks.join(""),path:""}),img:async()=>null,link:()=>null};
+ if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\n")});const all=plain.join("\n").trim();if(!all)throw Error("No readable text was found in this DOCX file.");
+ return{n:1,txt:[all],toc,sections,title:path.split(/[\\/]/).pop().replace(/\.docx$/i,""),cover:null,ch:async()=>({h:blocks.join(""),path:""}),img:async()=>null,link:()=>null};
 }
 const loadRf=k=>k.fmt=="epub"?loadEpub(k.path):k.fmt=="docx"?loadDocx(k.path):loadMobi(k.path);
 function clean(html){const doc=new DOMParser().parseFromString(html,"text/html");doc.querySelectorAll("script,style,link,iframe,object,embed,form,meta,base,title,audio,video").forEach(e=>e.remove());doc.querySelectorAll("*").forEach(e=>{for(const a of[...e.attributes]){const n=a.name;if(/^on/i.test(n)||n=="style"||/^(href|src|xlink:href)$/i.test(n)&&/^\s*javascript:/i.test(a.value))e.removeAttribute(n)}});return doc.body}
