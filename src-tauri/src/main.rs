@@ -66,7 +66,7 @@ async fn save_file(app: tauri::AppHandle, name: String, data: Vec<u8>) -> Result
 fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
     // Only ebooks and Notia backups can be read from disk.
     let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    if !["pdf", "epub", "mobi", "azw", "ntia"].contains(&ext.as_str()) { return Err("File type not allowed".into()); }
+    if !["pdf", "epub", "docx", "mobi", "azw", "ntia"].contains(&ext.as_str()) { return Err("File type not allowed".into()); }
     std::fs::read(path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
