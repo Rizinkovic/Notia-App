@@ -5,16 +5,25 @@ let geminiBusy=false;
 function geminiKeyDialog(){
  return new Promise(resolve=>{
   const d=document.createElement("dialog");
-  d.innerHTML=`<h3>Connect Gemini</h3><p>Paste your Google AI Studio API key. Notia sends only the text of the document you are reading and your question to Google.</p><input id="gkey" type="password" autocomplete="off" spellcheck="false" placeholder="Gemini API key" style="width:100%"><p><small>The key is saved in Notia's local data. Without Notia's app lock, local data is not encrypted. Free-tier requests may be used by Google to improve its products. Avoid confidential documents.</small></p><div class="sg"><button class="pri" id="gok">Save key</button><button id="gcancel">Cancel</button></div>`;
+  d.innerHTML=`<h3>Connect Gemini</h3><p>Paste your Google AI Studio API key. Notia sends only the text of the document you are reading and your question to Google.</p><input id="gkey" type="password" autocomplete="off" spellcheck="false" placeholder="Gemini API key" style="width:100%"><p><small>The key is stored in your operating system's encrypted credential store (Windows Credential Manager on Windows). It is not saved in Notia notes or local app data. Free-tier requests may be used by Google to improve its products. Avoid confidential documents.</small></p><div class="sg"><button class="pri" id="gok">Save key</button><button id="gcancel">Cancel</button></div>`;
   document.body.append(d);d.onclose=()=>{const v=d.returnValue;d.remove();resolve(v||null)};
   d.querySelector("#gok").onclick=()=>{const v=d.querySelector("#gkey").value.trim();if(!v)return;d.close(v)};
   d.querySelector("#gcancel").onclick=()=>d.close("");d.showModal();d.querySelector("#gkey").focus();
  });
 }
 async function geminiEnsureKey(){
- if(db.geminiApiKey)return db.geminiApiKey;
+ // Migrate any key saved by older Notia builds out of localStorage first.
+ if(db.geminiApiKey){
+  const legacy=db.geminiApiKey;
+  await TR.core.invoke("gemini_key_set",{key:legacy});
+  delete db.geminiApiKey;save();
+  return legacy;
+ }
+ const saved=await TR.core.invoke("gemini_key_get");
+ if(saved)return saved;
  const key=await geminiKeyDialog();if(!key)return null;
- db.geminiApiKey=key;save();return key;
+ await TR.core.invoke("gemini_key_set",{key});
+ return key;
 }
 function geminiRender(){
  const p=$("#gemini");if(!p)return;
@@ -76,7 +85,13 @@ function geminiRank(chunks,question){
 }
 async function geminiCall(key,system,prompt,maxTokens=1800){
  const url="https://generativelanguage.googleapis.com/v1beta/interactions";
- const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({model:GEMINI_MODEL,input:system+"\\n\\n"+prompt,store:false,temperature:0.15,max_output_tokens:maxTokens})});
+ const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({
+  model:GEMINI_MODEL,
+  system_instruction:system,
+  input:prompt,
+  store:false,
+  generation_config:{temperature:0.15,max_output_tokens:maxTokens}
+ })});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(data.error?.message||("Gemini API request failed ("+response.status+"). Check the API key, model access and free-tier quota."));
  const answer=(data.output_text||data.steps?.filter(s=>s.type==="model_output").flatMap(s=>s.content||[]).filter(c=>c.type==="text").map(c=>c.text||"").join("\n")||"").trim();
@@ -136,7 +151,7 @@ document.addEventListener("click",async e=>{
  const b=e.target.closest("[data-g],[data-g-export],[data-g-dismiss]");if(!b)return;
  if(b.dataset.g==="close"){$("#gemini").hidden=true;return}
  if(b.dataset.g==="summary")return geminiSend("Summarize the entire document.",true);
- if(b.dataset.g==="key"){db.geminiApiKey=null;save();const k=await geminiEnsureKey();if(k)geminiRender();return}
+ if(b.dataset.g==="key"){await TR.core.invoke("gemini_key_delete");delete db.geminiApiKey;save();const k=await geminiEnsureKey();if(k)geminiRender();return}
  if(b.dataset.gExport!=null)return geminiExport(+b.dataset.gExport);
  if(b.dataset.gDismiss!=null){const m=R?.geminiMessages?.[+b.dataset.gDismiss];if(m)m.summary=false;geminiRender()}
 });
