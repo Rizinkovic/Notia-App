@@ -19,7 +19,7 @@ async function geminiEnsureKey(){
 function geminiRender(){
  const p=$("#gemini");if(!p)return;
  const messages=R?.geminiMessages||[];
- p.innerHTML=`<div class="ghead"><div><b>✦ Gemini</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
+ p.innerHTML=`<div class="ghead"><div><b>✦ Gemini</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="summary" title="Summarize the entire document">Σ Summary</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
  <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Gemini"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.summary?'<div class="gexport"><b>Do you want to export on Notes?</b><button class="pri" data-g-export="'+i+'">Yes</button><button data-g-dismiss="'+i+'">No</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Gemini</small><div class="gloading">Reading the document and preparing an answer…</div></div>':""}</div>
  <form id="gform" class="gform"><textarea id="gquestion" rows="2" placeholder="Ask anything about this document…" ${geminiBusy?"disabled":""}></textarea><button class="pri" type="submit" ${geminiBusy?"disabled":""}>Send ↑</button></form>
  <div class="gfoot">Answers are restricted to this document. If the text does not support an answer, Gemini should say so.</div>`;
@@ -74,8 +74,8 @@ function geminiRank(chunks,question){
  return chunks.map(c=>{const body=(c.title+" "+c.text).toLowerCase();let score=0;for(const w of words){const re=new RegExp("\\b"+w.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\$&")+"\\b","g");score+=(body.match(re)||[]).length}return{c,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.c);
 }
 async function geminiCall(key,system,prompt,maxTokens=1800){
- const url="https://generativelanguage.googleapis.com/v1beta/models/"+GEMINI_MODEL+":generateContent?key="+encodeURIComponent(key);
- const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.15,maxOutputTokens:maxTokens}})});
+ const url="https://generativelanguage.googleapis.com/v1beta/models/"+GEMINI_MODEL+":generateContent";
+ const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.15,maxOutputTokens:maxTokens,thinkingConfig:{thinkingLevel:"low"}}})});
  const data=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(data.error?.message||("Gemini API request failed ("+response.status+"). Check the API key, model access and free-tier quota."));
  const answer=data.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("\n").trim();
@@ -90,14 +90,15 @@ async function geminiAnswer(question){
  if(chapter){
   const n=+chapter[1],exact=chunks.filter(c=>new RegExp("(chapter|chapitre|section)\\s*"+n+"\\b","i").test(c.title));
   if(exact.length)chosen=exact;
-  else if(chunks[n-1])chosen=[chunks[n-1]];
-  else throw Error("I cannot identify chapter "+n+" in this document's structure.");
+  else throw Error("I cannot identify chapter "+n+" in this document's structure. The document may not contain a chapter heading or table of contents.");
  }else chosen=chunks.length<=6?chunks:geminiRank(chunks,question);
  if(!chosen.length)throw Error("There is no extractable text for that part of the document.");
  const evidence=chosen.map(c=>"["+c.source+" | "+c.title+"]\n"+c.text).join("\n\n---\n\n");
  return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\n"+evidence+"\n\nUSER QUESTION:\n"+question+"\n\nAnswer using only these excerpts and cite the relevant source labels. If unsupported, say so clearly.",2200);
 }
-async function geminiSummarize(chunks,title){
+async function geminiSummarize(chunks,title,question=""){
+ const chapter=question.match(/(?:chapter|chapitre|section)\s*(\d+)/i);
+ if(chapter){const n=+chapter[1],matching=chunks.filter(c=>new RegExp("(chapter|chapitre|section)\\s*"+n+"\\b","i").test(c.title));if(!matching.length)throw Error("I cannot identify chapter "+n+" from the document headings. I will not guess which pages belong to it.");chunks=matching;}
  const key=await geminiEnsureKey();if(!key)return;
  const batches=[];let batch=[],size=0;
  for(const c of chunks){const block="["+c.source+" | "+c.title+"]\n"+c.text;if(size+block.length>85000&&batch.length){batches.push(batch.join("\n\n---\n\n"));batch=[];size=0}batch.push(block);size+=block.length}
@@ -113,25 +114,27 @@ async function geminiSend(question,summary=false){
  geminiBusy=true;geminiRender();
  try{
   const chunks=await geminiDocumentChunks();
-  const answer=summary?await geminiSummarize(chunks,book.name):await geminiAnswer(question);
-  R.geminiMessages.push({role:"model",text:answer,summary});
+  const isSummary=summary||/\b(summar(y|ize|ise)|give me a summary|résum(é|e|er)|fais un résumé)\b/i.test(question);
+  const answer=isSummary?await geminiSummarize(chunks,book.name,question):await geminiAnswer(question);
+  R.geminiMessages.push({role:"model",text:answer,summary:isSummary});
  }catch(e){R.geminiMessages.push({role:"model",text:"I couldn't complete that request: "+String(e.message||e)})}
  finally{geminiBusy=false;geminiRender()}
 }
 async function geminiExport(index){
  const m=R?.geminiMessages?.[index];if(!m?.summary||!book)return;
- const catId=cat!=="all"&&db.cats.some(c=>c.id===cat&&!c.lk)?cat:db.cats.find(c=>!c.lk)?.id;
+ let catId=cat!=="all"&&db.cats.some(c=>c.id===cat&&!c.lk)?cat:db.cats.find(c=>!c.lk)?.id;
+ if(!catId){catId=uid();db.cats.push({id:catId,name:db.lang==="fr"?"Résumés":"Summaries"})}
  const id=uid(),title=(book.name||"Document")+" — Summary";
- const n={id,cat:catId||db.cats[0]?.id||"",title,html:"<h1>"+esc(title)+"</h1>"+geminiFormat(m.text),ts:Date.now(),cr:Date.now()};
- if(!n.cat){const c=uid();db.cats.push({id:c,name:db.lang==="fr"?"Résumés":"Summaries"});n.cat=c}
+ const n={id,cat:catId,title,html:"<h1>"+esc(title)+"</h1>"+geminiFormat(m.text),ts:Date.now(),cr:Date.now()};
  db.notes.push(n);save();tab="notes";cur=id;render();open(id);toast("Summary added to Notes.");
  m.exported=true;geminiRender();
- if(typeof exp==="function")await exp("pdf");
+ if(await ask("Export this summary as a PDF now?")&&typeof exp==="function")await exp("pdf");
 }
-$("#gemini")?.addEventListener("submit",e=>{if(e.target.id!=="gform")return;e.preventDefault();const q=$("#gquestion").value;$("#gquestion").value="";geminiSend(q)});
-$("#gemini")?.addEventListener("click",async e=>{
+document.addEventListener("submit",e=>{if(e.target.id!=="gform")return;e.preventDefault();const q=$("#gquestion").value;$("#gquestion").value="";geminiSend(q)});
+document.addEventListener("click",async e=>{
  const b=e.target.closest("[data-g],[data-g-export],[data-g-dismiss]");if(!b)return;
  if(b.dataset.g==="close"){$("#gemini").hidden=true;return}
+ if(b.dataset.g==="summary")return geminiSend("Summarize the entire document.",true);
  if(b.dataset.g==="key"){db.geminiApiKey=null;save();const k=await geminiEnsureKey();if(k)geminiRender();return}
  if(b.dataset.gExport!=null)return geminiExport(+b.dataset.gExport);
  if(b.dataset.gDismiss!=null){const m=R?.geminiMessages?.[+b.dataset.gDismiss];if(m)m.summary=false;geminiRender()}
