@@ -36,7 +36,8 @@ async function geminiDocumentChunks(){
  R.geminiChunks=(async()=>{
   let sections=[];
   if(R.kind==="pdf"){
-   await R.tocReady?.catch(()=>{});\n   const pages=[];
+   await R.tocReady?.catch(()=>{});
+   const pages=[];
    for(let n=1;n<=R.doc.numPages;n++){
     const page=await R.doc.getPage(n),tc=await page.getTextContent();
     pages.push({title:"Page "+n,text:tc.items.map(x=>x.str).join(" ").replace(/\s+/g," ").trim()});
