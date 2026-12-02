@@ -14,6 +14,36 @@ fn file_arg(args: &[String]) -> Option<String> {
 
 #[tauri::command]
 fn take_open_file() -> Option<String> { PENDING.lock().ok()?.take() }
+// Store Gemini credentials in the operating system's protected credential vault,
+// never in Notia's localStorage/database or backups.
+#[tauri::command]
+fn gemini_key_get() -> Result<Option<String>, String> {
+    let entry = keyring::Entry::new("site.srichard.notia", "gemini-api-key")
+        .map_err(|e| e.to_string())?;
+    match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn gemini_key_set(key: String) -> Result<(), String> {
+    if key.trim().is_empty() { return Err("API key cannot be empty".into()); }
+    let entry = keyring::Entry::new("site.srichard.notia", "gemini-api-key")
+        .map_err(|e| e.to_string())?;
+    entry.set_password(key.trim()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn gemini_key_delete() -> Result<(), String> {
+    let entry = keyring::Entry::new("site.srichard.notia", "gemini-api-key")
+        .map_err(|e| e.to_string())?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
 
 // Hides the window from screenshots, screen recorders and AI screen-capture tools (Windows 10 2004+).
 #[tauri::command]
@@ -267,7 +297,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
-        .invoke_handler(tauri::generate_handler![save_file, read_file, bluetooth_send, share_start, share_notes_start, receive_notes_start, qr_svg, share_stop, take_open_file, privacy, backup_write, backup_list])
+        .invoke_handler(tauri::generate_handler![save_file, read_file, bluetooth_send, share_start, share_notes_start, receive_notes_start, qr_svg, share_stop, take_open_file, privacy, backup_write, backup_list, gemini_key_get, gemini_key_set, gemini_key_delete])
         .setup(|app| {
             let open = MenuItem::with_id(app, "show", "Open Notia", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
