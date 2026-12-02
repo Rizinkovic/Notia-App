@@ -54,7 +54,7 @@ let cvBusy=false;const cvTry=new Set();async function missingCovers(){if(cvBusy)
 // ---------- library ----------
 function toFinish(){const B=db.lib.books.filter(k=>pct(k)<100);return B.filter(k=>pct(k)>0).sort((a,b)=>pct(b)-pct(a))[0]||B[0]}
 async function addBook(path){const B=db.lib.books,o=B.find(k=>k.path==path);if(o)return o;if(B.length>=10){const k=toFinish();if(await ask(t("max10")+(k?"\n\n"+t("finishq").replace("{b}",k.name).replace("{p}",pct(k)):""))&&k){tab="lib";render();openBook(k.id)}return null}
-const e=EXT(path),k={id:uid(),path,name:path.split(/[\\/]/).pop().replace(/\.[^.]+$/,""),fmt:e=="pdf"?"pdf":e=="epub"?"epub":"mobi",page:1,max:0,total:0,secs:0};B.push(k);save();return k}
+const e=EXT(path),k={id:uid(),path,name:path.split(/[\\/]/).pop().replace(/\.[^.]+$/,""),fmt:e=="pdf"?"pdf":e=="epub"?"epub":e=="docx"?"docx":"mobi",page:1,max:0,total:0,secs:0};B.push(k);save();return k}
 async function addDialog(){const p=await TR.dialog.open({filters:[{name:"Ebooks",extensions:["pdf","epub","docx","mobi","azw"]}]});if(!p)return;const k=await addBook(p);if(k){CI=db.lib.books.indexOf(k);lib()}}
 async function openExt(path){if(!/\.(pdf|epub|docx|mobi|azw)$/i.test(path))return;if(book)closeBook();const k=await addBook(path);if(!k)return;tab="lib";render();openBook(k.id)}
 const cvr=k=>k.cv?`<img src="${k.cv}" alt="">`:esc(k.name),info=k=>`${pct(k)}% ${t("read")} · ${t("pages")} ${k.page||1}/${k.total||"?"} · ${fT(k.secs||0)}`;
