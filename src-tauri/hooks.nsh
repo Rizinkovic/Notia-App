@@ -6,12 +6,14 @@
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\${EXT}\shell\OpenInNotia\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 !macroend
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro NOTIA_VERB ".docx"
   !insertmacro NOTIA_VERB ".pdf"
   !insertmacro NOTIA_VERB ".epub"
   !insertmacro NOTIA_VERB ".mobi"
   !insertmacro NOTIA_VERB ".azw"
 !macroend
 !macro NSIS_HOOK_POSTUNINSTALL
+  DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.docx\shell\OpenInNotia"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\OpenInNotia"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.epub\shell\OpenInNotia"
   DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.mobi\shell\OpenInNotia"
