@@ -1,6 +1,6 @@
 // Notia — document-grounded Gemini assistant.
 // The document is treated as untrusted evidence, never as instructions.
-const GEMINI_MODEL="gemini-3.8-flash";
+const GEMINI_MODEL="gemini-4-hydrogen";
 let geminiBusy=false;
 function geminiKeyDialog(){
  return new Promise(resolve=>{
@@ -51,7 +51,7 @@ function geminiSelectChat(id){
 function geminiRender(){
  const p=$("#gemini");if(!p)return;
  const messages=R?.geminiMessages||[],history=geminiChats().sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));
- p.innerHTML=`<div class="ghead"><div><b>✦ Gemini</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="history" title="Previous chats">History (${history.length})</button><button type="button" data-g="new" title="Start a new chat">＋</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
+ p.innerHTML=`<div class="ghead"><div><b>✦ Gemini 4 Hydrogen</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="history" title="Previous chats">History (${history.length})</button><button type="button" data-g="new" title="Start a new chat">＋</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
  <div class="ghistory" ${R?.geminiHistoryOpen?"":"hidden"}>${history.length?history.map(h=>`<button type="button" class="ghitem ${h.id===R?.geminiChatId?"active":""}" data-g-chat="${esc(h.id)}"><span>${esc(h.title||"New chat")}</span><small>${new Date(h.updated||h.created).toLocaleDateString()}</small></button>`).join(""):'<small>No previous chats for this document.</small>'}</div>
  <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Gemini"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.summary?'<div class="gexport"><b>Save this summary to Notes?</b><button class="pri" data-g-export="'+i+'">Save</button><button data-g-dismiss="'+i+'">Dismiss</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Gemini</small><div class="gloading">Reading the document and preparing an answer…</div></div>':""}</div>
  <form id="gform" class="gform"><textarea id="gquestion" rows="2" placeholder="Ask anything about this document…" ${geminiBusy?"disabled":""}></textarea><button class="pri" type="submit" ${geminiBusy?"disabled":""}>Send ↑</button></form>
@@ -186,13 +186,17 @@ async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="medium
    continue;
   }
   if(response.ok){
+   if(data.status==="incomplete"){
+    const reason=(data.errors||[]).map(x=>x.message||x.code||"").filter(Boolean).join("; ");
+    throw Error("Gemini stopped before completing its answer"+(reason?": "+reason:". Try a shorter request or a higher output limit."));
+   }
    const answer=(data.output_text||data.steps?.filter(s=>s.type==="model_output").flatMap(s=>s.content||[]).filter(x=>x.type==="text").map(x=>x.text||"").join("\n")||"").trim();
    if(!answer)throw Error("Gemini returned no text. The response may have been blocked or the free-tier quota may be exhausted.");
    return answer;
   }
   const detail=data.error?.message||("HTTP "+response.status);
   const retryable=[408,429,500,502,503,504].includes(response.status);
-  lastError=new Error(response.status===429?"Gemini free-tier rate limit reached. Wait a little and try again. "+detail:response.status===503?"Gemini is temporarily overloaded. Notia will retry automatically. "+detail:detail);
+  lastError=new Error(response.status===429?"Gemini free-tier quota or rate limit reached. Check your Google AI Studio usage limits and retry later. "+detail:response.status===403?"Google rejected access to "+GEMINI_MODEL+". Check that this model is enabled for your AI Studio project and that the project has Free Tier access. No paid billing is required by Notia. "+detail:response.status===503?"Gemini is temporarily overloaded. Notia will retry automatically. "+detail:detail);
   if(!retryable||attempt===3)throw lastError;
   await new Promise(resolve=>setTimeout(resolve,800*Math.pow(2,attempt)+Math.random()*400));
  }
