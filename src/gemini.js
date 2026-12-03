@@ -248,7 +248,7 @@ function geminiChapterGroups(chunks){
 }
 function geminiAllChaptersRequested(question){
  const q=String(question||"");
- return /\b(?:all|each|every)\b.{0,35}\bchapters?\b|\bchapters?\b.{0,35}\b(?:all|each|every)\b|\b(?:summari[sz]e|summary|résume|résumé)\s+(?:all\s+)?(?:the\s+)?chapters?\b|\bchapters?\s+\d+\s*(?:-|to|through|and)\s*\d+\b|\b(?:tous les chapitres|chaque chapitre|toutes les sections)\b/i.test(q);
+ return /\b(?:all|each|every)\b.{0,35}\bchapters?\b|\bchapters?\b.{0,35}\b(?:all|each|every)\b|\b(?:summari[sz]e|summary|résume|résumé)\s+(?:all\s+)?(?:the\s+)?chapters\b|\bchapters?\s+\d+\s*(?:-|to|through|and)\s*\d+\b|\b(?:tous les chapitres|chaque chapitre|toutes les sections)\b/i.test(q);
 }
 async function geminiSummarize(chunks,title,question="",key){
  const allChapters=geminiAllChaptersRequested(question),chapter=allChapters?null:geminiRequestedChapter(question);let chapterTitle="";
