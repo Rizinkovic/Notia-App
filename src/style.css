@@ -84,9 +84,6 @@ body.fs aside,body.fs #list{display:none}body.fs #lib{padding:8px 12px}
 .lock-entry button{flex-shrink:0;min-width:58px}
 #ls input{opacity:1!important;visibility:visible!important;-webkit-text-fill-color:var(--tx)!important;caret-color:var(--ac)!important}
 
-#runtime-error{position:fixed;z-index:10000;left:12px;right:12px;bottom:12px;display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #dc8b36;border-radius:9px;background:var(--pn);color:var(--tx);box-shadow:0 6px 24px #0003}
-#runtime-error-text{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px}
-#runtime-error button{flex-shrink:0}
 
 /* Core layout refinement */
 html,body{width:100%;min-width:0;min-height:100%;overflow:hidden}
