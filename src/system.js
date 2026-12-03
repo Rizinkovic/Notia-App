@@ -22,10 +22,10 @@ save=function(){if(LOCKED())return;if(db.lk&&K){try{localStorage.notia_pref=JSON
 async function sealSave(){if(!K||!db.lk)return;try{const{iv,ct}=await aesE(K,new TextEncoder().encode(JSON.stringify(db)));localStorage.notia=JSON.stringify({sealed:1,s:db.lk.s,it:db.lk.it,ty:db.lk.ty,iv:b64(iv),c:b64(ct)})}catch{toast("Storage error")}}
 addEventListener("pagehide",()=>{if(db.lk&&K&&save.t){clearTimeout(save.t);sealSave()}});
 const lockNow=async()=>{if(!K)return toast(t("lk_off"));clearTimeout(save.t);await sealSave();location.reload()};
-function lockScreen(){const h=JSON.parse(localStorage.notia),pin=h.ty=="pin",o=document.createElement("div");o.id="ls";o.innerHTML=`<div><img src="icon.svg" alt=""><h2>Notia</h2><p>${t("lk_enter")}</p><input id="lp" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" ${pin?'inputmode="numeric" maxlength="5"':""} style="width:100%;min-height:42px;text-align:center;font-size:20px;color:var(--tx);background:var(--pn);caret-color:var(--ac)"><small id="lc" aria-live="polite"></small><button class="pri" id="lb" type="button">${t("unlock")}</button><small id="lm" role="status" aria-live="polite"></small></div>`;document.body.append(o);
+function lockScreen(){const h=JSON.parse(localStorage.notia),pin=h.ty=="pin",o=document.createElement("div");o.id="ls";o.innerHTML=`<div><img src="icon.svg" alt=""><h2>Notia</h2><p>${t("lk_enter")}</p><div class="lock-entry"><input id="lp" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" ${pin?'inputmode="numeric" maxlength="5"':""} style="width:100%;min-height:46px;text-align:center;font-size:20px;color:var(--tx);background:var(--pn);caret-color:var(--ac)"><button id="lshow" type="button" aria-label="Show password" title="Show password">Show</button></div><small id="lc" aria-live="polite"></small><button class="pri" id="lb" type="button">${t("unlock")}</button><small id="lm" role="status" aria-live="polite"></small></div>`;document.body.append(o);
 let fails=0,until=0;const inp=$("#lp"),lb=$("#lb"),count=$("#lc"),msg=$("#lm"),go=async()=>{if(lb.disabled)return;const w=until-Date.now();if(w>0){msg.textContent=t("lk_wait").replace("{s}",Math.ceil(w/1e3));return}const s=inp.value;if(!s){msg.textContent=t("lk_enter");inp.focus();return}lb.disabled=true;msg.textContent="";
 try{const{key}=await kdf(s,ub(h.s),h.it);db=JSON.parse(new TextDecoder().decode(await aesD(key,ub(h.iv),ub(h.c))));K=key;o.remove();after()}catch{fails++;if(fails>=3)until=Date.now()+Math.min(60,2**(fails-2))*1e3;msg.textContent=t("lk_bad");inp.value="";count.textContent=""}finally{lb.disabled=false;if(document.body.contains(o))inp.focus()}};
-$("#lb").onclick=go;inp.onkeydown=e=>{if(e.key=="Enter"){e.preventDefault();go()}};inp.oninput=()=>{count.textContent=inp.value?"●".repeat(Math.min(inp.value.length,32)):"";msg.textContent="";if(pin&&inp.value.length==5)go()};setTimeout(()=>inp.focus(),0)}
+$("#lb").onclick=go;$("#lshow").onclick=()=>{const visible=inp.type==="password";inp.type=visible?"text":"password";$("#lshow").textContent=visible?"Hide":"Show";$("#lshow").setAttribute("aria-label",visible?"Hide password":"Show password");inp.focus()};inp.onkeydown=e=>{if(e.key=="Enter"){e.preventDefault();go()}};inp.oninput=()=>{count.textContent=inp.value?"●".repeat(Math.min(inp.value.length,32)):"";msg.textContent="";if(pin&&inp.value.length==5)go()};setTimeout(()=>inp.focus(),0)}
 function after(){db.lib??={books:[],secs:0,view:"flow"};db.cats??=[];db.notes??=[];db.todos??=[];cat="all";cur=null;tab="notes";boot2();render();open(null);if(PEND){openExt(PEND);PEND=null}}
 async function setupLock(){const v=await mkdlg(`<h3>🔒 ${t("lk_new")}</h3><p><label><input type="radio" name="ty" value="pin" checked> ${t("lk_pin")}</label><br><label><input type="radio" name="ty" value="pw"> ${t("lk_pw")}</label></p><input type="password" id="a1" autocomplete="off" spellcheck="false" style="width:100%"><br><br><input type="password" id="a2" placeholder="${t("lk_again")}" autocomplete="off" spellcheck="false" style="width:100%"><p><small>${t("lk_warn")}</small></p><div class="sg"><button class="pri" id="ok">${t("ok")}</button><button id="cx">${t("cancel")}</button></div>`,d=>{d.q("#ok").onclick=()=>d.close(JSON.stringify([d.q("input[name=ty]:checked").value,d.q("#a1").value,d.q("#a2").value]));d.q("#cx").onclick=()=>d.close("")});
 if(!v)return false;const[ty,a,b]=JSON.parse(v);if(a!=b||(ty=="pin"?!/^\d{5}$/.test(a):a.length<8)){toast(t("lk_mis"));return false}
@@ -91,3 +91,30 @@ try{TR.event.listen("open-file",e=>{LOCKED()?PEND=e.payload:openExt(e.payload)})
 I("take_open_file").then(p=>{if(p)LOCKED()?PEND=p:openExt(p)}).catch(()=>{});
 if(SEALED)lockScreen();else boot2();
 render();
+
+/* Keep unexpected runtime failures visible and recoverable instead of leaving a silent, broken-looking window. */
+(()=>{
+ let last="",lastAt=0,repeat=0;
+ function reportRuntimeError(message,source,line,col){
+  try{if(typeof save==="function")save()}catch{}
+  const now=Date.now(),key=String(message||"Unexpected application error");
+  if(key===last&&now-lastAt<10000)repeat++;else repeat=1;
+  last=key;lastAt=now;
+  console.error("[Notia runtime]",key,source||"",line||"",col||"");
+  let bar=document.querySelector("#runtime-error");
+  if(!bar){
+   bar=document.createElement("div");bar.id="runtime-error";
+   bar.innerHTML='<span id="runtime-error-text"></span><button type="button" id="runtime-retry">Reload Notia</button><button type="button" id="runtime-dismiss" aria-label="Dismiss">×</button>';
+   document.body.append(bar);
+   bar.querySelector("#runtime-retry").onclick=()=>location.reload();
+   bar.querySelector("#runtime-dismiss").onclick=()=>bar.remove();
+  }
+  const detail=key.length>180?key.slice(0,177)+"…":key;
+  bar.querySelector("#runtime-error-text").textContent="Notia hit an unexpected error"+(repeat>1?" ("+repeat+" times)":"")+": "+detail;
+ }
+ addEventListener("error",e=>reportRuntimeError(e.message,e.filename,e.lineno,e.colno));
+ addEventListener("unhandledrejection",e=>{
+  const reason=e.reason,message=reason?.message||String(reason||"Unexpected asynchronous error");
+  reportRuntimeError(message);
+ });
+})();
