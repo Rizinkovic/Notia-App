@@ -47,7 +47,7 @@ async function loadEpub(path){
  for(let i=0;i<sp.length;i++){
   const html=await z.text(sp[i])||"",plain=textOf(html),entries=toc.filter(entry=>entry.u===i);
   txt.push(plain);
-  const chapterEntry=entries.find(entry=>/\b(?:chapter|chapitre)\b/i.test(entry.t||""))||entries.find(entry=>/^(?:chapter|chapitre)\\s+|^\\s*\\d{1,2}\\s*[.):\\-]\\s+|^\\s*[ivxlcdm]{1,6}\\s*[.):\\-]\\s+/i.test(entry.t||""));
+  const chapterEntry=entries.find(entry=>/\b(?:chapter|chapitre)\b/i.test(entry.t||""))||entries.find(entry=>/^(?:chapter|chapitre)\s+|^\s*\d{1,2}\s*[.):\-]\s+|^\s*[ivxlcdm]{1,6}\s*[.):\-]\s+/i.test(entry.t||""));
   const fallback=chapterEntry?.t||entries.slice().sort((a,b)=>(a.d??99)-(b.d??99))[0]?.t||"Section "+(i+1);
   const parts=readerHtmlSections(html,fallback);
   sections.push(...parts);
