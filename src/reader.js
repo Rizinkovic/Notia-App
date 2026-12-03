@@ -10,35 +10,105 @@ function normBooks(){for(const k of db.lib?.books||[]){const e=EXT(k.path||"");k
 // ---------- loaders ----------
 async function loadPdf(path){pj??=await import("./vendor/pdf.min.mjs");pj.GlobalWorkerOptions.workerSrc="./vendor/pdf.worker.min.mjs";return pj.getDocument({data:new Uint8Array(await I("read_file",{path}))}).promise}
 const res=(from,h)=>decodeURIComponent(new URL(h,"http://x/"+from).pathname.slice(1)),X_L=s=>new DOMParser().parseFromString(s,"application/xml"),textOf=h=>new DOMParser().parseFromString(h,"text/html").body.textContent;
-async function loadEpub(path){const z=unzip(new Uint8Array(await I("read_file",{path}))),opfP=X_L(await z.text("META-INF/container.xml")).querySelector("rootfile").getAttribute("full-path"),opf=X_L(await z.text(opfP)),man={};
-opf.querySelectorAll("manifest > item").forEach(i=>man[i.getAttribute("id")]={h:res(opfP,i.getAttribute("href")),mt:i.getAttribute("media-type")||"",pr:i.getAttribute("properties")||""});
-const sp=[...opf.querySelectorAll("spine > itemref")].map(r=>man[r.getAttribute("idref")]).filter(m=>m&&/html|xml/.test(m.mt)).map(m=>m.h),ix=new Map(sp.map((p,i)=>[p,i])),toc=[];
-const nav=Object.values(man).find(m=>/\bnav\b/.test(m.pr)),ncx=Object.values(man).find(m=>m.mt=="application/x-dtbncx+xml");
-try{if(nav){const d=new DOMParser().parseFromString(await z.text(nav.h),"text/html"),n=d.querySelector('nav[epub\\:type="toc"]')||d.querySelector("nav"),w=(ol,dp)=>[...ol.children].forEach(li=>{const a=li.querySelector(":scope > a,:scope > span");if(a){const[p,f]=(a.getAttribute("href")||"").split("#"),u=ix.get(res(nav.h,p||nav.h.split("/").pop()));if(u!=null)toc.push({t:a.textContent.trim(),u,f,d:dp})}const s=li.querySelector(":scope > ol");if(s)w(s,dp+1)});n&&n.querySelector("ol")&&w(n.querySelector("ol"),0)}
-else if(ncx){const w=(el,dp)=>[...el.children].filter(c=>c.localName=="navPoint").forEach(np=>{const[p,f]=np.querySelector("content").getAttribute("src").split("#"),u=ix.get(res(ncx.h,p));if(u!=null)toc.push({t:np.querySelector("navLabel").textContent.trim(),u,f,d:dp});w(np,dp+1)});w(X_L(await z.text(ncx.h)).querySelector("navMap"),0)}}catch{}
-const txt=[];for(const p of sp)txt.push(textOf(await z.text(p)||""));
-const cid=opf.querySelector('meta[name="cover"]')?.getAttribute("content"),cm=Object.values(man).find(m=>/cover-image/.test(m.pr))||man[cid];
-return{n:sp.length,txt,toc,title:opf.querySelector("metadata > title")?.textContent,cover:cm?await z.get(cm.h):null,
-ch:async i=>({h:await z.text(sp[i]),path:sp[i]}),img:async(from,src)=>{const b=await z.get(res(from,src));return b&&URL.createObjectURL(new Blob([b]))},link:(from,h)=>{const[p,f]=h.split("#"),u=ix.get(p?res(from,p):from);return u==null?null:{u,f}}}}
+function readerHtmlSections(html,fallbackTitle){
+ const doc=new DOMParser().parseFromString(String(html||""),"text/html"),headings=[...doc.body.querySelectorAll("h1,h2,h3")].map(node=>({level:Number(node.tagName.slice(1)),title:(node.textContent||"").trim()})).filter(x=>x.title);
+ const explicit=headings.filter(x=>/^(?:chapter|chapitre)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/i.test(x.title));
+ const source=explicit.length>=2?explicit:headings;
+ const counts=new Map();for(const h of source)counts.set(h.level,(counts.get(h.level)||0)+1);
+ const level=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)||b-a)[0];
+ if(level===undefined)return[{title:fallbackTitle||"Section",text:textOf(html||""),html:String(html||"")}];
+ const expression=new RegExp("(?=<h"+level+"\\b)","i"),parts=String(html||"").split(expression).filter(part=>textOf(part).trim());
+ if(parts.length<2){
+  const title=headings.find(h=>h.level===level)?.title||fallbackTitle||"Section";
+  return[{title,text:textOf(html||""),html:String(html||"")}];
+ }
+ return parts.map((part,index)=>{
+  const match=part.match(new RegExp("<h"+level+"\\b[^>]*>([\\s\\S]*?)<\\/h"+level+">","i"));
+  const title=match?textOf(match[1]).trim():(index===0?(fallbackTitle||"Introduction"):"Section "+(index+1));
+  return{title,text:textOf(part),html:part};
+ });
+}
+async function loadEpub(path){
+ const z=unzip(new Uint8Array(await I("read_file",{path}))),opfP=X_L(await z.text("META-INF/container.xml")).querySelector("rootfile").getAttribute("full-path"),opf=X_L(await z.text(opfP)),man={};
+ opf.querySelectorAll("manifest > item").forEach(i=>man[i.getAttribute("id")]={h:res(opfP,i.getAttribute("href")),mt:i.getAttribute("media-type")||"",pr:i.getAttribute("properties")||""});
+ const sp=[...opf.querySelectorAll("spine > itemref")].map(r=>man[r.getAttribute("idref")]).filter(m=>m&&/html|xml/.test(m.mt)).map(m=>m.h),ix=new Map(sp.map((p,i)=>[p,i])),toc=[];
+ const nav=Object.values(man).find(m=>/\bnav\b/.test(m.pr)),ncx=Object.values(man).find(m=>m.mt==="application/x-dtbncx+xml");
+ try{
+  if(nav){
+   const d=new DOMParser().parseFromString(await z.text(nav.h),"text/html"),n=d.querySelector('nav[epub\\:type="toc"]')||d.querySelector("nav");
+   const walk=(ol,depth)=>[...ol.children].forEach(li=>{const link=li.querySelector(":scope > a,:scope > span");if(link){const[p,f]=(link.getAttribute("href")||"").split("#"),u=ix.get(res(nav.h,p||nav.h.split("/").pop()));if(u!=null)toc.push({t:link.textContent.trim(),u,f,d:depth})}const child=li.querySelector(":scope > ol");if(child)walk(child,depth+1)});
+   const ol=n?.querySelector("ol");if(ol)walk(ol,0);
+  }else if(ncx){
+   const walk=(el,depth)=>[...el.children].filter(x=>x.localName==="navPoint").forEach(point=>{const[p,f]=point.querySelector("content").getAttribute("src").split("#"),u=ix.get(res(ncx.h,p));if(u!=null)toc.push({t:point.querySelector("navLabel").textContent.trim(),u,f,d:depth});walk(point,depth+1)});
+   walk(X_L(await z.text(ncx.h)).querySelector("navMap"),0);
+  }
+ }catch{}
+ const txt=[],sections=[];
+ for(let i=0;i<sp.length;i++){
+  const html=await z.text(sp[i])||"",plain=textOf(html),entries=toc.filter(entry=>entry.u===i);
+  txt.push(plain);
+  const chapterEntry=entries.find(entry=>/\b(?:chapter|chapitre)\b/i.test(entry.t||""))||entries.find(entry=>/^(?:chapter|chapitre)\s+|^\s*\d{1,2}\s*[.):\-]\s+|^\s*[ivxlcdm]{1,6}\s*[.):\-]\s+/i.test(entry.t||""));
+  const fallback=chapterEntry?.t||entries.slice().sort((a,b)=>(a.d??99)-(b.d??99))[0]?.t||"Section "+(i+1);
+  const parts=readerHtmlSections(html,fallback);
+  sections.push(...parts);
+ }
+ const cid=opf.querySelector('meta[name="cover"]')?.getAttribute("content"),cm=Object.values(man).find(m=>/cover-image/.test(m.pr))||man[cid];
+ return{n:sp.length,txt,toc,sections,title:opf.querySelector("metadata > title")?.textContent,cover:cm?await z.get(cm.h):null,
+ ch:async i=>({h:await z.text(sp[i]),path:sp[i]}),img:async(from,src)=>{const bytes=await z.get(res(from,src));return bytes&&URL.createObjectURL(new Blob([bytes]))},link:(from,h)=>{const[p,f]=h.split("#"),u=ix.get(p?res(from,p):from);return u==null?null:{u,f}}};
+}
 function trimRec(r,fl){let n=0;for(let f=fl>>1;f;f>>=1)if(f&1){let s=0,sh=0,p=r.length-n;while(p>0){const c=r[--p];s|=(c&127)<<sh;sh+=7;if(c&128||sh>=28)break}n+=s}if(fl&1)n+=(r[r.length-n-1]&3)+1;return r.subarray(0,r.length-n)}
 function palm(d){const o=[];for(let i=0;i<d.length;){const c=d[i++];if(c==0||c>=9&&c<=127)o.push(c);else if(c<=8)for(let k=0;k<c;k++)o.push(d[i++]);else if(c>=192)o.push(32,c^128);else{const q=c<<8|d[i++],dist=q>>3&2047,len=(q&7)+3;for(let k=0;k<len;k++)o.push(o[o.length-dist])}}return Uint8Array.from(o)}
-async function loadMobi(path){const u=new Uint8Array(await I("read_file",{path})),v=new DataView(u.buffer,u.byteOffset),nrec=v.getUint16(76),off=i=>v.getUint32(78+i*8),rec=i=>u.subarray(off(i),i+1<nrec?off(i+1):u.length),r0=rec(0),d=new DataView(r0.buffer,r0.byteOffset,r0.byteLength);
-if(String.fromCharCode(...r0.subarray(16,20))!="MOBI")throw Error("Not a MOBI file");const comp=d.getUint16(0),ntx=d.getUint16(8);if(comp==17480)throw Error(t("nohuff"));if(d.getUint16(12))throw Error(t("drm"));
-const hl=d.getUint32(20),fl=hl>=228&&r0.length>244?d.getUint16(242):0,first=d.getUint32(108),enc=d.getUint32(28),parts=[];for(let i=1;i<=ntx;i++){const r=trimRec(rec(i),fl);parts.push(comp==2?palm(r):r)}
-const all=new Uint8Array(parts.reduce((s,a)=>s+a.length,0));let p=0;parts.forEach(a=>{all.set(a,p);p+=a.length});let html=new TextDecoder(enc==65001?"utf-8":"windows-1252").decode(all),title,coff=null;
-if(d.getUint32(128)&64&&String.fromCharCode(...r0.subarray(16+hl,20+hl))=="EXTH"){let q=16+hl+12;const cnt=d.getUint32(16+hl+8);for(let i=0;i<cnt;i++){const ty=d.getUint32(q),ln=d.getUint32(q+4);if(ty==503)title=new TextDecoder().decode(r0.subarray(q+8,q+ln));if(ty==201)coff=d.getUint32(q+8);q+=ln}}
-let chs=html.split(/<mbp:pagebreak[^>]*>/i).filter(s=>textOf(s).trim().length>20||/<img/i.test(s));if(chs.length<3&&html.length>150e3){chs=[];let c="";html.split(/(?<=<\/p>)/i).forEach(s=>{c+=s;if(c.length>50e3){chs.push(c);c=""}});c&&chs.push(c)}
-const txt=chs.map(textOf),toc=chs.map((h,i)=>({t:(h.match(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i)?.[1]||"").replace(/<[^>]+>/g,"").trim().slice(0,70)||t("chap")+" "+(i+1),u:i,d:0}));
-return{n:chs.length,txt,toc,title,cover:coff!=null?rec(first+coff):null,ch:async i=>({h:chs[i],path:""}),img:async(_,s)=>null,mimg:n=>{const b=rec(first+n-1);return URL.createObjectURL(new Blob([b]))},link:()=>null}}
+async function loadMobi(path){
+ const u=new Uint8Array(await I("read_file",{path})),v=new DataView(u.buffer,u.byteOffset),nrec=v.getUint16(76),off=i=>v.getUint32(78+i*8),rec=i=>u.subarray(off(i),i+1<nrec?off(i+1):u.length),r0=rec(0),d=new DataView(r0.buffer,r0.byteOffset,r0.byteLength);
+ if(String.fromCharCode(...r0.subarray(16,20))!=="MOBI")throw Error("Not a MOBI file");
+ const comp=d.getUint16(0),ntx=d.getUint16(8);if(comp===17480)throw Error(t("nohuff"));if(d.getUint16(12))throw Error(t("drm"));
+ const hl=d.getUint32(20),fl=hl>=228&&r0.length>244?d.getUint16(242):0,first=d.getUint32(108),enc=d.getUint32(28),parts=[];
+ for(let i=1;i<=ntx;i++){const record=trimRec(rec(i),fl);parts.push(comp===2?palm(record):record)}
+ const all=new Uint8Array(parts.reduce((sum,item)=>sum+item.length,0));let offset=0;parts.forEach(item=>{all.set(item,offset);offset+=item.length});
+ let html=new TextDecoder(enc===65001?"utf-8":"windows-1252").decode(all),title,coff=null;
+ if(d.getUint32(128)&64&&String.fromCharCode(...r0.subarray(16+hl,20+hl))==="EXTH"){
+  let q=16+hl+12;const count=d.getUint32(16+hl+8);
+  for(let i=0;i<count;i++){const type=d.getUint32(q),length=d.getUint32(q+4);if(type===503)title=new TextDecoder().decode(r0.subarray(q+8,q+length));if(type===201)coff=d.getUint32(q+8);q+=length}
+ }
+ let rawParts=html.split(/<mbp:pagebreak[^>]*>/i).filter(part=>textOf(part).trim().length>20||/<img/i.test(part));
+ if(rawParts.length<3){
+  const headings=readerHtmlSections(html,title||"Document");
+  if(headings.length>1)rawParts=headings.map(section=>section.html);
+  else if(html.length>150e3){rawParts=[];let current="";html.split(/(?<=<\/p>)/i).forEach(part=>{current+=part;if(current.length>50e3){rawParts.push(current);current=""}});if(current)rawParts.push(current)}
+ }
+ const sections=rawParts.flatMap((part,index)=>readerHtmlSections(part,"Section "+(index+1)));
+ const chs=sections.map(section=>section.html),txt=sections.map(section=>section.text),toc=sections.map((section,index)=>({t:section.title,u:index,d:0}));
+ return{n:chs.length,txt,toc,sections,title,cover:coff!=null?rec(first+coff):null,ch:async i=>({h:chs[i],path:""}),img:async()=>null,mimg:n=>{const bytes=rec(first+n-1);return URL.createObjectURL(new Blob([bytes]))},link:()=>null};
+}
 async function loadDocx(path){
  const z=unzip(new Uint8Array(await I("read_file",{path}))),xml=X_L(await z.text("word/document.xml")),W="http://schemas.openxmlformats.org/wordprocessingml/2006/main",body=xml.getElementsByTagNameNS(W,"body")[0];
  if(xml.querySelector("parsererror")||!body)throw Error("This DOCX document is damaged or unsupported.");
- const get=(el,n)=>el?.getElementsByTagNameNS(W,n)[0],safe=s=>esc(String(s??"")),blocks=[],plain=[],toc=[],sections=[];let current={title:"Document",parts:[]},hno=0;
+ const get=(el,n)=>el?.getElementsByTagNameNS(W,n)[0],safe=s=>esc(String(s??"")),blocks=[],plain=[],toc=[],sections=[],nodes=[...body.children];let current={title:"Document",parts:[]},hno=0;
+ const headingInfo=node=>{
+  if(node.localName!=="p")return null;
+  const tx=[...node.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("").trim();
+  if(!tx)return null;
+  const style=get(get(node,"pPr"),"pStyle")?.getAttributeNS(W,"val")||"",m=style.match(/heading\s*([1-6])/i);
+  const chapter=/^(?:chapter|chapitre)\s+(?:number\s+)?(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/i.test(tx);
+  const numbered=/^\s*\d{1,2}\s*[.):\-]\s+[A-ZÀ-ÖØ-Þ]/.test(tx)||/^\s*[ivxlcdm]{1,6}\s*[.):\-]\s+[A-ZÀ-ÖØ-Þ]/i.test(tx);
+  const level=m?+m[1]:/^(title|subtitle)$/i.test(style)?1:(chapter||numbered)?1:0;
+  return level?{level,tx,chapter,numbered}:null;
+ };
+ const infos=new Map(nodes.map(node=>[node,headingInfo(node)]));
+ const headingNodes=nodes.filter(node=>infos.get(node));
+ const explicitStarts=headingNodes.filter(node=>{const h=infos.get(node);return h.chapter||h.numbered});
+ let sectionStarts;
+ if(explicitStarts.length>=2)sectionStarts=new Set(explicitStarts);
+ else{
+  const counts=new Map();for(const node of headingNodes){const level=infos.get(node).level;counts.set(level,(counts.get(level)||0)+1)}
+  const chosen=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)||b-a)[0];
+  sectionStarts=new Set(chosen===undefined?[]:headingNodes.filter(node=>infos.get(node).level===chosen));
+ }
  const runs=p=>[...p.children].filter(r=>r.localName=="r").map(r=>{const tx=[...r.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("")+(get(r,"tab")?"\t":"")+(get(r,"br")?"\n":"");if(!tx)return "";const pr=get(r,"rPr"),b=!!get(pr,"b"),i=!!get(pr,"i"),u=!!get(pr,"u");return(b?"<strong>":"")+(i?"<em>":"")+(u?"<u>":"")+safe(tx)+(u?"</u>":"")+(i?"</em>":"")+(b?"</strong>":"")}).join("");
- for(const node of [...body.children]){
+ for(const node of nodes){
   if(node.localName=="p"){const tx=[...node.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("");if(!tx.trim()){blocks.push("<p></p>");plain.push("");continue}
-   const style=get(get(node,"pPr"),"pStyle")?.getAttributeNS(W,"val")||"",m=style.match(/heading\s*([1-6])/i),level=m?+m[1]:/^(title|subtitle)$/i.test(style)?1:0,tag=level?"h"+level:"p",id=level?"docx-heading-"+(++hno):"";
-   if(level){toc.push({t:tx.trim(),u:0,f:id,d:level-1});if(level==1){if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\n")});current={title:tx.trim(),parts:[]}}}
+   const info=infos.get(node),level=info?.level||0,tag=level?"h"+level:"p",id=level?"docx-heading-"+(++hno):"";
+   if(level){toc.push({t:tx.trim(),u:0,f:id,d:level-1});if(sectionStarts.has(node)){if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\n")});current={title:tx.trim(),parts:[]}}}
    current.parts.push(tx);plain.push(tx);blocks.push("<"+tag+(id?' id="'+id+'"':"")+">"+(runs(node)||safe(tx))+"</"+tag+">");
   }else if(node.localName=="tbl"){const rows=[...node.getElementsByTagNameNS(W,"tr")].map(tr=>"<tr>"+[...tr.children].filter(c=>c.localName=="tc").map(tc=>"<td>"+[...tc.getElementsByTagNameNS(W,"p")].map(p=>runs(p)||safe([...p.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join(""))).join("<br>")+"</td>").join("")+"</tr>");if(rows.length){blocks.push("<table><tbody>"+rows.join("")+"</tbody></table>");plain.push("[Table] "+rows.join(" ").replace(/<[^>]+>/g," "))}}
  }
