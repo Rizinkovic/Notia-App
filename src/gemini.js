@@ -1,7 +1,7 @@
 // Notia — document-grounded Gemini assistant.
 // The document is treated as untrusted evidence, never as instructions.
 const GEMINI_MODEL="gemini-4-hydrogen";
-let geminiBusy=false;
+let geminiBusy=false,geminiKeyCache=null,geminiKeyPromise=null;
 function geminiKeyDialog(){
  return new Promise(resolve=>{
   const d=document.createElement("dialog");
@@ -11,19 +11,31 @@ function geminiKeyDialog(){
   d.querySelector("#gcancel").onclick=()=>d.close("");d.showModal();d.querySelector("#gkey").focus();
  });
 }
-async function geminiEnsureKey(){
- // Migrate any key saved by older Notia builds out of localStorage first.
- if(db.geminiApiKey){
-  const legacy=db.geminiApiKey;
-  await TR.core.invoke("gemini_key_set",{key:legacy});
-  delete db.geminiApiKey;save();
-  return legacy;
- }
- const saved=await TR.core.invoke("gemini_key_get");
- if(saved)return saved;
- const key=await geminiKeyDialog();if(!key)return null;
- await TR.core.invoke("gemini_key_set",{key});
- return key;
+async function geminiEnsureKey(force=false){
+ if(!force&&geminiKeyCache)return geminiKeyCache;
+ if(geminiKeyPromise)return geminiKeyPromise;
+ geminiKeyPromise=(async()=>{
+  const invoke=TR?.core?.invoke;
+  if(typeof invoke!=="function")throw Error("Notia cannot access its secure credential store in this environment. Open the installed desktop app.");
+  if(db.geminiApiKey){
+   const legacy=String(db.geminiApiKey).trim();
+   try{await invoke("gemini_key_set",{key:legacy});delete db.geminiApiKey;save();geminiKeyCache=legacy;return legacy}
+   catch(error){geminiKeyCache=legacy;toast("Gemini key is active for this session, but Windows Credential Manager could not save it. "+String(error.message||error));return legacy}
+  }
+  let saved;
+  try{saved=await invoke("gemini_key_get")}
+  catch(error){throw Error("Notia could not read your saved Gemini key from Windows Credential Manager: "+String(error.message||error))}
+  if(typeof saved==="string"&&saved.trim()){geminiKeyCache=saved.trim();return geminiKeyCache}
+  const key=await geminiKeyDialog();if(!key)return null;
+  geminiKeyCache=key;
+  try{
+   await invoke("gemini_key_set",{key});
+   const check=await invoke("gemini_key_get");
+   if(typeof check!=="string"||check.trim()!==key)throw Error("Credential store did not return the saved key");
+  }catch(error){toast("Gemini is ready for this session, but Notia could not persist the key in Windows Credential Manager. "+String(error.message||error))}
+  return key;
+ })();
+ try{return await geminiKeyPromise}finally{geminiKeyPromise=null}
 }
 function geminiChats(){db.geminiChats??=[];return db.geminiChats.filter(c=>c.bookId===book?.id)}
 function geminiCurrentChat(){return db.geminiChats?.find(c=>c.id===R?.geminiChatId&&c.bookId===book?.id)}
@@ -48,15 +60,16 @@ function geminiSelectChat(id){
  const chat=db.geminiChats?.find(c=>c.id===id&&c.bookId===book?.id);if(!chat)return;
  R.geminiChatId=chat.id;R.geminiMessages=chat.messages||[];R.geminiHistoryOpen=false;geminiRender();
 }
-function geminiRender(){
+function geminiRender(focusInput=false){
  const p=$("#gemini");if(!p)return;
  const messages=R?.geminiMessages||[],history=geminiChats().sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));
  p.innerHTML=`<div class="ghead"><div><b>✦ Gemini 4 Hydrogen</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="history" title="Previous chats">History (${history.length})</button><button type="button" data-g="new" title="Start a new chat">＋</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
  <div class="ghistory" ${R?.geminiHistoryOpen?"":"hidden"}>${history.length?history.map(h=>`<button type="button" class="ghitem ${h.id===R?.geminiChatId?"active":""}" data-g-chat="${esc(h.id)}"><span>${esc(h.title||"New chat")}</span><small>${new Date(h.updated||h.created).toLocaleDateString()}</small></button>`).join(""):'<small>No previous chats for this document.</small>'}</div>
  <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Gemini"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.summary?'<div class="gexport"><b>Save this summary to Notes?</b><button class="pri" data-g-export="'+i+'">Save</button><button data-g-dismiss="'+i+'">Dismiss</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Gemini</small><div class="gloading">Reading the document and preparing an answer…</div></div>':""}</div>
- <form id="gform" class="gform"><textarea id="gquestion" rows="2" placeholder="Ask anything about this document…" ${geminiBusy?"disabled":""}></textarea><button class="pri" type="submit" ${geminiBusy?"disabled":""}>Send ↑</button></form>
+ <form id="gform" class="gform"><textarea id="gquestion" rows="2" placeholder="Ask anything about this document…" aria-label="Ask Gemini about this document" autocomplete="off" autocapitalize="off" spellcheck="true" ${geminiBusy?"disabled":""}></textarea><button class="pri" type="submit" ${geminiBusy?"disabled":""}>Send ↑</button></form>
  <div class="gfoot">Chats are saved locally on this device. Answers are based on this document.</div>`;
  const m=$("#gmessages");if(m)m.scrollTop=m.scrollHeight;
+ if(focusInput&&!geminiBusy)$("#gquestion")?.focus({preventScroll:true});
 }
 function geminiInline(s){return esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g,"$1<em>$2</em>").replace(/~~(.+?)~~/g,"<del>$1</del>")}
 function geminiFormat(s){
@@ -79,8 +92,7 @@ function geminiToggle(){
  if(!p.hidden){
   const latest=geminiChats().sort((a,b)=>(b.updated||b.created)-(a.updated||a.created))[0];
   if(!R.geminiChatId&&latest){R.geminiChatId=latest.id;R.geminiMessages=latest.messages||[]}
-  geminiRender();
-  geminiEnsureKey().catch(e=>toast("Gemini key error: "+String(e.message||e)));
+  geminiRender(true);
  }
 }
 async function geminiDocumentChunks(){
