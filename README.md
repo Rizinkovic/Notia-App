@@ -77,7 +77,7 @@ Notia includes an optional AI assistant for asking questions about the document 
 - View formatted AI responses, including bold and italic text, headings, lists, quotations and code blocks.
 - Save generated summaries into Notia Notes and export them to PDF.
 
-**Model:** Gemini 3.5 Flash Lite, using Google's Interactions API.
+**Model:** Gemini 4 Hydrogen, using Google's Interactions API. Gemini 4 Hydrogen is available on Google's free tier, subject to rate limits and model availability.
 
 **API key and privacy**
 
