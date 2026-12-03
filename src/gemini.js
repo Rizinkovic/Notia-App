@@ -139,6 +139,25 @@ function geminiResolveChapter(chunks,number){
  const candidates=groups.filter(g=>g.title&&!/^document$/i.test(g.title)&&!/^page\s+\d+$/i.test(g.title)&&!/^section\s+\d+$/i.test(g.title)&&!front.test(g.title.trim()));
  return candidates[number-1]?.chunks||null;
 }
+async function geminiLocateChapter(chunks,number,key){
+ const groups=[];for(const chunk of chunks){let g=groups[groups.length-1];if(!g||g.title!==chunk.title){g={title:chunk.title,chunks:[]};groups.push(g)}g.chunks.push(chunk)}
+ if(!groups.length)return null;
+ if(groups.some(g=>!/^Page \\d+$/.test(g.title)))return null;
+ const outline=groups.slice(0,240).map(g=>g.title+" | "+g.chunks.map(x=>x.text).join(" ").slice(0,420)).join("\\n");
+ const prompt="Identify the exact boundaries of chapter "+number+" in this book using only the page excerpts below. A chapter begins only where its heading or unmistakable opening is visible. Return ONLY JSON with this shape: {\\"found\\":true,\\"start\\":\\"Page N\\",\\"nextStart\\":\\"Page M\\"}. nextStart is the first page of the next chapter, or an empty string if chapter "+number+" continues to the end. If the chapter cannot be identified confidently, return {\\"found\\":false}. Never guess page numbers.\n\nPAGE EXCERPTS:\n"+outline;
+ const answer=await geminiCall(key,GEMINI_RULES,prompt,350,"low");
+ const raw=answer.replace(/^\s*```(?:json)?/i,"").replace(/```\s*$/,"").trim();
+ let data;try{data=JSON.parse(raw)}catch{const m=raw.match(/\\{[\\s\\S]*\\}/);if(m)try{data=JSON.parse(m[0])}catch{}}
+ if(!data?.found||typeof data.start!=="string")return null;
+ const start=groups.findIndex(g=>g.title===data.start);if(start<0)return null;
+ const end=data.nextStart?groups.findIndex(g=>g.title===data.nextStart):groups.length;
+ if(end!==-1&&end<=start)return null;
+ return groups.slice(start,end<0?groups.length:end).flatMap(g=>g.chunks);
+}
+async function geminiChapterChunks(chunks,number,key){
+ return geminiResolveChapter(chunks,number)||await geminiLocateChapter(chunks,number,key);
+}
+
 function geminiRequestedChapter(question){
  const q=String(question||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"");
  let m=q.match(/(?:chapter|chapitre|section)\s+(?:number\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\d+|[ivxlcdm]{1,8})\b/i);
@@ -150,9 +169,9 @@ function geminiRank(chunks,question){
  if(!words.length)return chunks.slice(0,5);
  return chunks.map(c=>{const body=(c.title+" "+c.text).toLowerCase();let score=0;for(const w of words)score+=body.split(w).length-1;return{c,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.c);
 }
-async function geminiCall(key,system,prompt,maxTokens=1800){
+async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="medium"){
  const url="https://generativelanguage.googleapis.com/v1beta/interactions";
- const payload={model:GEMINI_MODEL,system_instruction:system,input:prompt,store:false,generation_config:{temperature:0.2,thinking_level:"high",max_output_tokens:maxTokens}};
+ const payload={model:GEMINI_MODEL,system_instruction:system,input:prompt,store:false,generation_config:{temperature:0.2,thinking_level:thinkingLevel,max_output_tokens:maxTokens}};
  let lastError=null;
  for(let attempt=0;attempt<4;attempt++){
   let response,data;
@@ -182,21 +201,21 @@ const GEMINI_RULES="You are Notia's document-only reading assistant. Answer excl
 async function geminiAnswer(question){
  const key=await geminiEnsureKey();if(!key)return;
  const chunks=await geminiDocumentChunks(),chapter=geminiRequestedChapter(question);let chosen;
- if(chapter){chosen=geminiResolveChapter(chunks,chapter);if(!chosen){const titles=[...new Set(chunks.map(c=>c.title))].filter(t=>!/^Page \d+$/.test(t)).slice(0,12);throw Error("I couldn't map chapter "+chapter+" to a chapter heading or table-of-contents entry. Document sections found: "+(titles.join("; ")||"none")+". Try the chapter title or page range.")}}
+ if(chapter){chosen=await geminiChapterChunks(chunks,chapter,key);if(!chosen){const titles=[...new Set(chunks.map(c=>c.title))].filter(t=>!/^Page \\d+$/.test(t)).slice(0,12);throw Error("I couldn't confidently locate chapter "+chapter+". Document sections found: "+(titles.join("; ")||"no readable headings")+". Try its exact title or page range.")}}
  else chosen=chunks.length<=8?chunks:geminiRank(chunks,question);
  if(!chosen?.length)throw Error("I cannot find relevant passages in this document to answer that question. Try using a name, phrase or chapter title from the text.");
- const evidence=chosen.map(c=>"["+c.source+" | "+c.title+"]\n"+c.text).join("\n\n---\n\n");
- const prior=(R.geminiMessages||[]).slice(-9,-1).map(m=>(m.role==="user"?"USER":"ASSISTANT")+": "+String(m.text||"").slice(0,2500)).join("\n\n");
- return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\n"+evidence+"\n\nRECENT CONVERSATION:\n"+(prior||"(none)")+"\n\nUSER QUESTION:\n"+question+"\n\nAnswer clearly using only the document excerpts, take the conversation into account, and cite source labels. If unsupported, say so clearly.",3500);
+ const evidence=chosen.map(c=>"["+c.source+" | "+c.title+"]\\n"+c.text).join("\\n\\n---\\n\\n");
+ const prior=(R.geminiMessages||[]).slice(-9,-1).map(m=>(m.role==="user"?"USER":"ASSISTANT")+": "+String(m.text||"").slice(0,2500)).join("\\n\\n");
+ return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\\n"+evidence+"\\n\\nRECENT CONVERSATION:\\n"+(prior||"(none)")+"\\n\\nUSER QUESTION:\\n"+question+"\\n\\nAnswer clearly using only the document excerpts, take the conversation into account, and cite source labels. If unsupported, say so clearly.",3500);
 }
 async function geminiSummarize(chunks,title,question=""){
- const chapter=geminiRequestedChapter(question);let chapterTitle="";
- if(chapter){const matching=geminiResolveChapter(chunks,chapter);if(!matching){const titles=[...new Set(chunks.map(c=>c.title))].filter(t=>!/^Page \d+$/.test(t)).slice(0,12);throw Error("I couldn't map chapter "+chapter+" to a chapter heading or table-of-contents entry. Document sections found: "+(titles.join("; ")||"none")+". Try the chapter title or page range.")}chunks=matching;chapterTitle=matching[0]?.title||("Chapter "+chapter)}
  const key=await geminiEnsureKey();if(!key)return;
- const batches=[];let batch=[],size=0;for(const c of chunks){const block="["+c.source+" | "+c.title+"]\n"+c.text;if(size+block.length>85000&&batch.length){batches.push(batch.join("\n\n---\n\n"));batch=[];size=0}batch.push(block);size+=block.length}if(batch.length)batches.push(batch.join("\n\n---\n\n"));
- const partial=[];for(let i=0;i<batches.length;i++)partial.push(await geminiCall(key,GEMINI_RULES,"Write a detailed, well-structured summary of "+(chapterTitle?"the chapter '"+chapterTitle+"'":"the book '"+title+"'")+". Cover the central thesis or events, main ideas, important arguments, examples, people or concepts, and the conclusion. Explain relationships between ideas instead of merely listing them. Do not invent missing information or add outside knowledge. Cite the source labels provided. This is part "+(i+1)+" of "+batches.length+".\n\n"+batches[i],4000));
+ const chapter=geminiRequestedChapter(question);let chapterTitle="";
+ if(chapter){const matching=await geminiChapterChunks(chunks,chapter,key);if(!matching){const titles=[...new Set(chunks.map(c=>c.title))].filter(t=>!/^Page \\d+$/.test(t)).slice(0,12);throw Error("I couldn't confidently locate chapter "+chapter+". Document sections found: "+(titles.join("; ")||"no readable headings")+". Try its exact title or page range.")}chunks=matching;chapterTitle=matching[0]?.title||("Chapter "+chapter)}
+ const batches=[];let batch=[],size=0;for(const c of chunks){const block="["+c.source+" | "+c.title+"]\\n"+c.text;if(size+block.length>85000&&batch.length){batches.push(batch.join("\\n\\n---\\n\\n"));batch=[];size=0}batch.push(block);size+=block.length}if(batch.length)batches.push(batch.join("\\n\\n---\\n\\n"));
+ const partial=[];for(let i=0;i<batches.length;i++)partial.push(await geminiCall(key,GEMINI_RULES,"Write a detailed, well-structured summary of "+(chapterTitle?"the chapter '"+chapterTitle+"'":"the book '"+title+"'")+". Cover the central thesis or events, main ideas, important arguments, examples, people or concepts, and the conclusion. Explain relationships between ideas instead of merely listing them. Do not invent missing information or add outside knowledge. Cite the source labels provided. This is part "+(i+1)+" of "+batches.length+".\\n\\n"+batches[i],4000,"high"));
  if(partial.length===1)return partial[0];
- return geminiCall(key,GEMINI_RULES,"Combine these partial summaries into one coherent, detailed summary of "+(chapterTitle?"the chapter '"+chapterTitle+"'":"the entire book '"+title+"'")+". Remove repetition, preserve the important arguments, examples, events and caveats, do not add facts, and retain source labels where possible.\n\n"+partial.map((p,i)=>"PART "+(i+1)+"\n"+p).join("\n\n"),5000);
+ return geminiCall(key,GEMINI_RULES,"Combine these partial summaries into one coherent, detailed summary of "+(chapterTitle?"the chapter '"+chapterTitle+"'":"the entire book '"+title+"'")+". Remove repetition, preserve the important arguments, examples, events and caveats, do not add facts, and retain source labels where possible.\\n\\n"+partial.map((p,i)=>"PART "+(i+1)+"\\n"+p).join("\\n\\n"),5000,"high");
 }
 async function geminiSend(question){
  if(geminiBusy||!book||!R)return;question=question.trim();if(!question)return;
