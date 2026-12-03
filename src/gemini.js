@@ -343,6 +343,7 @@ async function geminiSummarize(chunks,title,question="",key){
   return "## "+chapterTitle+"\n\n"+await geminiSummarizeUnit(matching,title,chapterTitle,key);
  }
  const groups=geminiChapterGroups(chunks);
+ if(allChapters&&groups.length<2)throw Error("Notia could not identify separate chapter boundaries in this document, so it cannot guarantee a complete chapter-by-chapter summary.");
  const units=groups.length?groups:[{title:title||"Document",chunks}];
  const summaries=[];
  for(let i=0;i<units.length;i++){
