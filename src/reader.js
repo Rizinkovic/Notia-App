@@ -17,13 +17,13 @@ function readerHtmlSections(html,fallbackTitle){
  const counts=new Map();for(const h of source)counts.set(h.level,(counts.get(h.level)||0)+1);
  const level=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)||b-a)[0];
  if(level===undefined)return[{title:fallbackTitle||"Section",text:textOf(html||""),html:String(html||"")}];
- const expression=new RegExp("(?=<h"+level+"\\\\b)","i"),parts=String(html||"").split(expression).filter(part=>textOf(part).trim());
+ const expression=new RegExp("(?=<h"+level+"\\b)","i"),parts=String(html||"").split(expression).filter(part=>textOf(part).trim());
  if(parts.length<2){
   const title=headings.find(h=>h.level===level)?.title||fallbackTitle||"Section";
   return[{title,text:textOf(html||""),html:String(html||"")}];
  }
  return parts.map((part,index)=>{
-  const match=part.match(new RegExp("<h"+level+"\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/h"+level+">","i"));
+  const match=part.match(new RegExp("<h"+level+"\\b[^>]*>([\\s\\S]*?)<\\/h"+level+">","i"));
   const title=match?textOf(match[1]).trim():(index===0?(fallbackTitle||"Introduction"):"Section "+(index+1));
   return{title,text:textOf(part),html:part};
  });
