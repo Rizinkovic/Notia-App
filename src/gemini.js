@@ -5,7 +5,7 @@ let geminiBusy=false,geminiKeyCache=null,geminiKeyPromise=null;
 function geminiKeyDialog(){
  return new Promise(resolve=>{
   const d=document.createElement("dialog");
-  d.innerHTML=`<h3>Connect Groq</h3><p>Paste your Groq API key. Notia sends only the text of the document you are reading and your question to Google.</p><input id="gkey" type="password" autocomplete="off" spellcheck="false" placeholder="Groq API key" style="width:100%"><p><small>The key is stored in your operating system's encrypted credential store (Windows Credential Manager on Windows). It is not saved in Notia notes or local app data. Free-tier requests may be used by Google to improve its products. Avoid confidential documents.</small></p><div class="sg"><button class="pri" id="gok">Save key</button><button id="gcancel">Cancel</button></div>`;
+  d.innerHTML=`<h3>Connect Groq</h3><p>Paste your Groq API key. Notia sends only the text of the document you are reading and your question to Groq.</p><input id="gkey" type="password" autocomplete="off" spellcheck="false" placeholder="Groq API key" style="width:100%"><p><small>The key is stored in your operating system's encrypted credential store (Windows Credential Manager on Windows). It is not saved in Notia notes or local app data. Groq receives the extracted text and your question to generate an answer. Avoid sending confidential documents.</small></p><div class="sg"><button class="pri" id="gok">Save key</button><button id="gcancel">Cancel</button></div>`;
   document.body.append(d);d.onclose=()=>{const v=d.returnValue;d.remove();resolve(v||null)};
   d.querySelector("#gok").onclick=()=>{const v=d.querySelector("#gkey").value.trim();if(!v)return;d.close(v)};
   d.querySelector("#gcancel").onclick=()=>d.close("");d.showModal();d.querySelector("#gkey").focus();
@@ -17,11 +17,7 @@ async function geminiEnsureKey(force=false){
  geminiKeyPromise=(async()=>{
   const invoke=TR?.core?.invoke?.bind(TR.core);
   if(typeof invoke!=="function")throw Error("Notia cannot access its secure credential store in this environment. Open the installed desktop app.");
-  if(db.geminiApiKey){
-   const legacy=String(db.geminiApiKey).trim();
-   try{await invoke("groq_key_set",{key:legacy});delete db.geminiApiKey;save();geminiKeyCache=legacy;return legacy}
-   catch(error){geminiKeyCache=legacy;toast("Groq key is active for this session, but Windows Credential Manager could not save it. "+String(error.message||error));return legacy}
-  }
+  if(db.geminiApiKey){delete db.geminiApiKey;save()}
   let saved;
   try{saved=await invoke("groq_key_get")}
   catch(error){throw Error("Notia could not read your saved Groq key from Windows Credential Manager: "+String(error.message||error))}
@@ -65,7 +61,7 @@ function geminiRender(focusInput=false){
  const messages=R?.geminiMessages||[],history=geminiChats().sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));
  p.innerHTML=`<div class="ghead"><div><b>✦ Groq · GPT-OSS 120B</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="history" title="Previous chats">History (${history.length})</button><button type="button" data-g="new" title="Start a new chat">＋</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
  <div class="ghistory" ${R?.geminiHistoryOpen?"":"hidden"}>${history.length?history.map(h=>`<button type="button" class="ghitem ${h.id===R?.geminiChatId?"active":""}" data-g-chat="${esc(h.id)}"><span>${esc(h.title||"New chat")}</span><small>${new Date(h.updated||h.created).toLocaleDateString()}</small></button>`).join(""):'<small>No previous chats for this document.</small>'}</div>
- <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Gemini"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.summary?'<div class="gexport"><b>Save this summary to Notes?</b><button class="pri" data-g-export="'+i+'">Save</button><button data-g-dismiss="'+i+'">Dismiss</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Gemini</small><div class="gloading">Reading your book and preparing an answer…</div></div>':""}</div>
+ <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Groq"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.role==="model"?'<div class="gexport"><b>Save this answer to Notes?</b><button class="pri" data-g-export="'+i+'">Save to Notes</button><button data-g-dismiss="'+i+'">Dismiss</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Groq</small><div class="gloading">Reading your book and preparing an answer…</div></div>':""}</div>
  <form id="gform" class="gform"><textarea id="gquestion" rows="2" placeholder="Ask anything about this document…" aria-label="Ask Groq about this book" autocomplete="off" autocapitalize="off" spellcheck="true" ${geminiBusy?"disabled":""}></textarea><button class="pri" type="submit" ${geminiBusy?"disabled":""}>Send ↑</button></form>
  <div class="gfoot">Chats are saved locally on this device. Answers are based on this document.</div>`;
  const m=$("#gmessages");if(m)m.scrollTop=m.scrollHeight;
