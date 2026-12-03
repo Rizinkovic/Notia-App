@@ -62,7 +62,7 @@ function geminiRender(focusInput=false){
  const messages=R?.geminiMessages||[],history=geminiChats().sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));
  p.innerHTML=`<div class="ghead"><div><b>✦ Groq · GPT-OSS 120B</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="history" title="Previous chats">History (${history.length})</button><button type="button" data-g="new" title="Start a new chat">＋</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
  <div class="ghistory" ${R?.geminiHistoryOpen?"":"hidden"}>${history.length?history.map(h=>`<button type="button" class="ghitem ${h.id===R?.geminiChatId?"active":""}" data-g-chat="${esc(h.id)}"><span>${esc(h.title||"New chat")}</span><small>${new Date(h.updated||h.created).toLocaleDateString()}</small></button>`).join(""):'<small>No previous chats for this document.</small>'}</div>
- <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Groq"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.role==="model"?'<div class="gexport"><b>Save this answer to Notes?</b><button class="pri" data-g-export="'+i+'">Save to Notes</button><button data-g-dismiss="'+i+'">Dismiss</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Groq</small><div class="gloading">Reading your book and preparing an answer…</div></div>':""}</div>
+ <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Groq"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.role==="model"&&(m.summary||String(m.text||"").length>500)&&!m.dismissed&&!m.exported?'<div class="gexport"><b>Save this answer to Notes?</b><button class="pri" data-g-export="'+i+'">Save to Notes</button><button data-g-dismiss="'+i+'">Dismiss</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Groq</small><div class="gloading">Reading your book and preparing an answer…</div></div>':""}</div>
  <form id="gform" class="gform"><textarea id="gquestion" rows="2" placeholder="Ask anything about this document…" aria-label="Ask Groq about this book" autocomplete="off" autocapitalize="off" spellcheck="true" ${geminiBusy?"disabled":""}></textarea><button class="pri" type="submit" ${geminiBusy?"disabled":""}>Send ↑</button></form>
  <div class="gfoot">Chats are saved locally on this device. Answers are based on this document.</div>`;
  const m=$("#gmessages");if(m)m.scrollTop=m.scrollHeight;
@@ -118,7 +118,7 @@ async function geminiDocumentChunks(){
    heads.sort((a,b)=>a.page-b.page);
    const starts=[];
    for(const item of heads){const last=starts[starts.length-1];if(last&&last.page===item.page)last.title+=" / "+item.title;else starts.push({...item})}
-   if(starts.length)sections=starts.map((x,i)=>({title:x.title,depth:x.depth,source:"Pages "+x.page+"–"+((starts[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,starts[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
+   if(starts.length){const front=starts[0].page>1?[{title:"Front matter",depth:0,source:"Pages 1–"+(starts[0].page-1),text:pages.slice(0,starts[0].page-1).map(p=>p.text).join("\n")}]:[];sections=[...front,...starts.map((x,i)=>({title:x.title,depth:x.depth,source:"Pages "+x.page+"–"+((starts[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,starts[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}))]}
    else{const detected=[];for(const page of pages){const title=geminiHeadingFromText(page.text);if(title)detected.push({title,page:page.page})}
     if(detected.length)sections=detected.map((x,i)=>({title:x.title,depth:0,source:"Pages "+x.page+"–"+((detected[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,detected[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
     else sections=pages.map(p=>({title:p.title,source:p.title,text:p.text,depth:99}));
@@ -193,6 +193,23 @@ function geminiRank(chunks,question){
  if(!words.length)return chunks.slice(0,12);
  return chunks.map(c=>{const body=(c.title+" "+c.text).toLowerCase();let score=0;for(const w of words)score+=body.split(w).length-1;return{c,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,12).map(x=>x.c);
 }
+
+function geminiCompactEvidence(chunks,question){
+ const q=String(question||"").toLowerCase();
+ const metadata=/\b(author|writer|who wrote|written by|who is the author|auteur|écrivain|qui a écrit|éditeur|publisher|published|publication date|isbn|copyright|edition)\b/.test(q);
+ const selected=metadata?chunks.slice(0,2):geminiRank(chunks,question).slice(0,4);
+ const maxTotal=metadata?5600:8200,perChunk=metadata?3000:2400;
+ let remaining=maxTotal;
+ const compact=[];
+ for(const c of selected){
+  if(remaining<=0)break;
+  const original=String(c.text||""),text=original.slice(0,Math.min(perChunk,remaining));
+  if(!text)continue;
+  compact.push({...c,text:text+(text.length<original.length?"\n[Excerpt shortened to fit the free-tier request limit.]":"")});
+  remaining-=text.length;
+ }
+ return compact;
+}
 async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="low"){
  const url="https://api.groq.com/openai/v1/chat/completions";
  const payload={model:thinkingLevel==="medium"?GROQ_REASONING_MODEL:GROQ_FAST_MODEL,messages:[{role:"system",content:system},{role:"user",content:prompt}],max_completion_tokens:Math.max(512,Math.min(16000,maxTokens)),temperature:0.2,reasoning_effort:thinkingLevel==="medium"?"medium":"low"};
@@ -225,11 +242,11 @@ const GEMINI_RULES="You are Notia's precise, helpful, document-grounded reading 
 async function geminiAnswer(question,key){
  const chunks=await geminiDocumentChunks(),chapter=geminiRequestedChapter(question);let chosen;
  if(chapter){chosen=await geminiChapterChunks(chunks,chapter,key);if(!chosen){const titles=[...new Set(chunks.map(c=>c.title))].filter(t=>!/^Page \d+$/.test(t)).slice(0,12);throw Error("I couldn't confidently locate chapter "+chapter+". Document sections found: "+(titles.join("; ")||"no readable headings")+". Try its exact title or page range.")}}
- else chosen=chunks.length<=8?chunks:geminiRank(chunks,question);
+ else chosen=geminiCompactEvidence(chunks,question);
  if(!chosen?.length)throw Error("I cannot find relevant passages in this document to answer that question. Try using a name, phrase or chapter title from the text.");
  const evidence=chosen.map(c=>"["+c.source+" | "+c.title+"]\n"+c.text).join("\n\n---\n\n");
- const prior=(R.geminiMessages||[]).slice(-9,-1).map(m=>(m.role==="user"?"USER":"ASSISTANT")+": "+String(m.text||"").slice(0,2500)).join("\n\n");
- return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\n"+evidence+"\n\nRECENT CONVERSATION:\n"+(prior||"(none)")+"\n\nUSER QUESTION:\n"+question+"\n\nAnswer the current question directly. Use the recent conversation only to resolve references such as “that”, “the previous point”, or follow-up questions; do not let earlier messages override the book. Organize the answer for readability, explain key points with concrete details from the book, and cite the supplied source labels. If unsupported, say so clearly.",3000);
+ const prior=(R.geminiMessages||[]).slice(-5,-1).map(m=>(m.role==="user"?"USER":"ASSISTANT")+": "+String(m.text||"").slice(0,500)).join("\n\n");
+ return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\n"+evidence+"\n\nRECENT CONVERSATION:\n"+(prior||"(none)")+"\n\nUSER QUESTION:\n"+question+"\n\nAnswer the current question directly. Use the recent conversation only to resolve references such as “that”, “the previous point”, or follow-up questions; do not let earlier messages override the book. Organize the answer for readability, explain key points with concrete details from the book, and cite the supplied source labels. If unsupported, say so clearly.",900);
 }
 function geminiChapterGroups(chunks){
  const groups=[];
@@ -315,5 +332,5 @@ document.addEventListener("click",async e=>{
  if(b.dataset.g==="key"){try{await TR.core.invoke("groq_key_delete");geminiKeyCache=null;delete db.geminiApiKey;save();const k=await geminiEnsureKey(true);if(k)geminiRender()}catch(e){toast("Could not update Groq key: "+String(e.message||e))}return}
  if(b.dataset.gChat)return geminiSelectChat(b.dataset.gChat);
  if(b.dataset.gExport!=null)return geminiExport(+b.dataset.gExport);
- if(b.dataset.gDismiss!=null){const m=R?.geminiMessages?.[+b.dataset.gDismiss];if(m){m.summary=false;geminiPersist()}geminiRender()}
+ if(b.dataset.gDismiss!=null){const m=R?.geminiMessages?.[+b.dataset.gDismiss];if(m){m.dismissed=true;geminiPersist()}geminiRender()}
 });
