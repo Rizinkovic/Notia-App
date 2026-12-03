@@ -15,7 +15,7 @@ async function geminiEnsureKey(force=false){
  if(!force&&geminiKeyCache)return geminiKeyCache;
  if(geminiKeyPromise)return geminiKeyPromise;
  geminiKeyPromise=(async()=>{
-  const invoke=TR?.core?.invoke;
+  const invoke=TR?.core?.invoke?.bind(TR.core);
   if(typeof invoke!=="function")throw Error("Notia cannot access its secure credential store in this environment. Open the installed desktop app.");
   if(db.geminiApiKey){
    const legacy=String(db.geminiApiKey).trim();
@@ -196,7 +196,7 @@ function geminiRank(chunks,question){
  if(!words.length)return chunks.slice(0,5);
  return chunks.map(c=>{const body=(c.title+" "+c.text).toLowerCase();let score=0;for(const w of words)score+=body.split(w).length-1;return{c,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>x.c);
 }
-async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="medium"){
+async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="low"){
  const url="https://generativelanguage.googleapis.com/v1beta/interactions";
  const payload={model:GEMINI_MODEL,system_instruction:system,input:prompt,store:false,generation_config:{thinking_level:thinkingLevel,max_output_tokens:maxTokens}};
  let lastError=null;
@@ -244,7 +244,7 @@ function geminiChapterGroups(chunks){
  const numbered=groups.filter(group=>geminiChapterNumberFromTitle(group.title)!=null&&!/^Page \d+$/.test(group.title));
  if(numbered.length>=2)return numbered;
  const named=groups.filter(group=>!/^Page \d+$/.test(group.title)&&group.title!=="Document");
- return named.length>=2?named:groups;
+ return named.length>=2?named:[];
 }
 function geminiAllChaptersRequested(question){
  const q=String(question||"");
