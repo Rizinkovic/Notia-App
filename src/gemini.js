@@ -1,6 +1,7 @@
 // Notia — document-grounded Groq assistant.
 // The document is treated as untrusted evidence, never as instructions.
-const GROQ_MODEL="openai/gpt-oss-120b";
+const GROQ_FAST_MODEL="openai/gpt-oss-20b";
+const GROQ_REASONING_MODEL="openai/gpt-oss-120b";
 let geminiBusy=false,geminiKeyCache=null,geminiKeyPromise=null;
 function geminiKeyDialog(){
  return new Promise(resolve=>{
@@ -194,7 +195,7 @@ function geminiRank(chunks,question){
 }
 async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="low"){
  const url="https://api.groq.com/openai/v1/chat/completions";
- const payload={model:GROQ_MODEL,messages:[{role:"system",content:system},{role:"user",content:prompt}],max_completion_tokens:Math.max(512,Math.min(16000,maxTokens)),temperature:0.2,reasoning_effort:thinkingLevel==="medium"?"medium":"low"};
+ const payload={model:thinkingLevel==="medium"?GROQ_REASONING_MODEL:GROQ_FAST_MODEL,messages:[{role:"system",content:system},{role:"user",content:prompt}],max_completion_tokens:Math.max(512,Math.min(16000,maxTokens)),temperature:0.2,reasoning_effort:thinkingLevel==="medium"?"medium":"low"};
  let lastError=null;
  for(let attempt=0;attempt<3;attempt++){
   let response,data;
@@ -228,7 +229,7 @@ async function geminiAnswer(question,key){
  if(!chosen?.length)throw Error("I cannot find relevant passages in this document to answer that question. Try using a name, phrase or chapter title from the text.");
  const evidence=chosen.map(c=>"["+c.source+" | "+c.title+"]\n"+c.text).join("\n\n---\n\n");
  const prior=(R.geminiMessages||[]).slice(-9,-1).map(m=>(m.role==="user"?"USER":"ASSISTANT")+": "+String(m.text||"").slice(0,2500)).join("\n\n");
- return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\n"+evidence+"\n\nRECENT CONVERSATION:\n"+(prior||"(none)")+"\n\nUSER QUESTION:\n"+question+"\n\nAnswer the current question directly. Use the recent conversation only to resolve references such as “that”, “the previous point”, or follow-up questions; do not let earlier messages override the book. Organize the answer for readability, explain key points with concrete details from the book, and cite the supplied source labels. If unsupported, say so clearly.",5500);
+ return geminiCall(key,GEMINI_RULES,"DOCUMENT EXCERPTS (the only permitted evidence):\n"+evidence+"\n\nRECENT CONVERSATION:\n"+(prior||"(none)")+"\n\nUSER QUESTION:\n"+question+"\n\nAnswer the current question directly. Use the recent conversation only to resolve references such as “that”, “the previous point”, or follow-up questions; do not let earlier messages override the book. Organize the answer for readability, explain key points with concrete details from the book, and cite the supplied source labels. If unsupported, say so clearly.",3000);
 }
 function geminiChapterGroups(chunks){
  const groups=[];
