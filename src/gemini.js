@@ -79,7 +79,7 @@ function geminiRender(focusInput=false){
  if(focusInput&&!geminiBusy)$("#gquestion")?.focus({preventScroll:true});
 }
 function geminiMath(source,display=false){
- const expression=String(source||"").trim();
+ const expression=String(source||"").trim().replace(/\\\\([A-Za-z]+)/g,"\\\\$1");
  try{if(window.katex?.renderToString)return window.katex.renderToString(expression,{displayMode:display,throwOnError:false,strict:"ignore",trust:false,output:"htmlAndMathml"})}catch{}
  return "<code>"+esc(expression)+"</code>";
 }
