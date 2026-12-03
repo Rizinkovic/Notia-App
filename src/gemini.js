@@ -91,7 +91,8 @@ async function geminiDocumentChunks(){
    await R.tocReady?.catch(()=>{});
    const pages=[];for(let n=1;n<=R.doc.numPages;n++){const page=await R.doc.getPage(n),tc=await page.getTextContent();pages.push({title:"Page "+n,text:geminiPDFText(tc),page:n})}
    const outline=[];for(const item of R.toc||[]){try{const dest=typeof item.dest==="string"?await R.doc.getDestination(item.dest):item.dest;if(dest?.[0])outline.push({title:item.t||"Untitled section",page:await R.doc.getPageIndex(dest[0])+1,depth:item.d||0})}catch{}}
-   let heads=outline.filter(x=>x.depth===0);if(!heads.length&&outline.length){const depth=Math.min(...outline.map(x=>x.depth));heads=outline.filter(x=>x.depth===depth)}
+   let heads=outline.filter(x=>x.depth===0);
+   if(heads.length<2&&outline.length){const depths=[...new Set(outline.map(x=>x.depth))].sort((a,b)=>a-b);const deeper=depths.find(depth=>outline.filter(x=>x.depth===depth).length>heads.length);if(deeper!==undefined)heads=outline.filter(x=>x.depth===deeper)}
    heads.sort((a,b)=>a.page-b.page);
    if(heads.length)sections=heads.map((x,i)=>({title:x.title,depth:x.depth,source:"Pages "+x.page+"–"+((heads[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,heads[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
    else{const starts=[];for(const p of pages){const title=geminiHeadingFromText(p.text);if(title)starts.push({title,page:p.page})}
@@ -133,27 +134,25 @@ function geminiPDFText(tc){
  return rows.sort((a,b)=>Number.isFinite(a.y)&&Number.isFinite(b.y)?b.y-a.y:0).map(r=>r.text).join("\n").trim();
 }
 function geminiResolveChapter(chunks,number){
- const groups=[];for(const chunk of chunks){let g=groups[groups.length-1];if(!g||g.title!==chunk.title){g={title:chunk.title,chunks:[]};groups.push(g)}g.chunks.push(chunk)}
- const direct=groups.filter(g=>geminiChapterNumberFromTitle(g.title)===number);if(direct.length)return direct.flatMap(g=>g.chunks);
- const front=/^(?:cover|title page|copyright|dedication|contents|table of contents|preface|foreword|acknowledg?ments?|about the author|index|bibliography|references)$/i;
- const candidates=groups.filter(g=>g.title&&!/^document$/i.test(g.title)&&!/^page\s+\d+$/i.test(g.title)&&!/^section\s+\d+$/i.test(g.title)&&!front.test(g.title.trim()));
- return candidates[number-1]?.chunks||null;
+ const groups=[];for(const chunk of chunks){let group=groups[groups.length-1];if(!group||group.title!==chunk.title){group={title:chunk.title,chunks:[]};groups.push(group)}group.chunks.push(chunk)}
+ const direct=groups.filter(group=>geminiChapterNumberFromTitle(group.title)===number);
+ return direct.length?direct.flatMap(group=>group.chunks):null;
 }
 async function geminiLocateChapter(chunks,number,key){
  const groups=[];
  for(const chunk of chunks){let group=groups[groups.length-1];if(!group||group.title!==chunk.title){group={title:chunk.title,chunks:[]};groups.push(group)}group.chunks.push(chunk)}
- if(!groups.length||groups.some(g=>!/^Page \d+$/.test(g.title)))return null;
- const outline=groups.slice(0,240).map(g=>g.title+" | "+g.chunks.map(x=>x.text).join(" ").slice(0,420)).join("\n");
- const prompt="Identify the exact boundaries of chapter "+number+" in this book using only the page excerpts below. A chapter begins only where its heading or unmistakable opening is visible. Return ONLY JSON with this shape: {\"found\":true,\"start\":\"Page N\",\"nextStart\":\"Page M\"}. nextStart is the first page of the next chapter, or an empty string if chapter "+number+" continues to the end. If the chapter cannot be identified confidently, return {\"found\":false}. Never guess page numbers.\n\nPAGE EXCERPTS:\n"+outline;
- const answer=await geminiCall(key,GEMINI_RULES,prompt,350,"low");
+ if(!groups.length)return null;
+ const entries=groups.slice(0,320).map((g,i)=>({id:"SECTION_"+(i+1),title:g.title,excerpt:g.chunks.map(x=>x.text).join(" ").slice(0,520)}));
+ const outline=entries.map(x=>x.id+" | "+x.title+" | "+x.excerpt).join("\n");
+ const prompt="Find the exact content range for chapter "+number+" of this book. The document may use unnumbered chapter titles, Roman numerals, named headings, or page-only text. Use both heading names and excerpts to identify the chapter. Return ONLY JSON: {\"found\":true,\"start\":\"SECTION_N\",\"nextStart\":\"SECTION_M\"}. start must be the exact section ID where the requested chapter begins. nextStart must be the exact section ID where the next chapter begins, or an empty string if the requested chapter continues to the end. Exclude front matter, contents pages, prefaces, indexes and appendices unless they are the requested chapter. If the chapter cannot be identified confidently, return {\"found\":false}. Never invent section IDs or page ranges.\n\nDOCUMENT SECTIONS:\n"+outline;
+ const answer=await geminiCall(key,GEMINI_RULES,prompt,500,"low");
  const raw=answer.replace(/^\s*\x60{3}(?:json)?/i,"").replace(/\x60{3}\s*$/,"").trim();
- let data;
- try{data=JSON.parse(raw)}catch{const match=raw.match(/\{[\s\S]*\}/);if(match){try{data=JSON.parse(match[0])}catch{}}}
- if(!data?.found||typeof data.start!=="string")return null;
- const start=groups.findIndex(g=>g.title===data.start);if(start<0)return null;
- const end=data.nextStart?groups.findIndex(g=>g.title===data.nextStart):groups.length;
+ let data;try{data=JSON.parse(raw)}catch{const match=raw.match(/\{[\s\S]*\}/);if(match){try{data=JSON.parse(match[0])}catch{}}}
+ if(!data||data.found!==true||typeof data.start!=="string")return null;
+ const start=entries.findIndex(entry=>entry.id===data.start);if(start<0)return null;
+ const end=data.nextStart?entries.findIndex(entry=>entry.id===data.nextStart):entries.length;
  if((data.nextStart&&end<0)||end<=start)return null;
- return groups.slice(start,end).flatMap(g=>g.chunks);
+ return groups.slice(start,end).flatMap(group=>group.chunks);
 }
 async function geminiChapterChunks(chunks,number,key){
  return geminiResolveChapter(chunks,number)||await geminiLocateChapter(chunks,number,key);
