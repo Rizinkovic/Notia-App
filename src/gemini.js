@@ -298,7 +298,7 @@ async function geminiSend(question){
 async function geminiExport(index){
  const m=R?.geminiMessages?.[index];if(!m||m.role!=="model"||!book||m.exported)return;
  let catId=cat!=="all"&&db.cats.some(c=>c.id===cat&&!c.lk)?cat:db.cats.find(c=>!c.lk)?.id;
- if(!catId){catId=uid();db.cats.push({id:catId,name:db.lang==="fr"?"Résumés":"Summaries"})}
+ if(!catId){catId=uid();db.cats.push({id:catId,name:db.lang==="fr"?"Réponses IA":"AI Answers"})}
  const id=uid(),title=(book.name||"Document")+" — AI Answer";
  const n={id,cat:catId,title,html:"<h1>"+esc(title)+"</h1><h2>Question</h2><p>"+esc((R.geminiMessages||[]).slice(0,index).reverse().find(x=>x.role==="user")?.text||"")+"</p><h2>Answer</h2>"+geminiFormat(m.text),ts:Date.now(),cr:Date.now()};
  db.notes.push(n);save();tab="notes";cur=id;render();open(id);toast("AI answer added to Notes.");
