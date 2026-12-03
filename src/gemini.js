@@ -25,20 +25,63 @@ async function geminiEnsureKey(){
  await TR.core.invoke("gemini_key_set",{key});
  return key;
 }
+function geminiChats(){db.geminiChats??=[];return db.geminiChats.filter(c=>c.bookId===book?.id)}
+function geminiCurrentChat(){return db.geminiChats?.find(c=>c.id===R?.geminiChatId&&c.bookId===book?.id)}
+function geminiPersist(){
+ const chat=geminiCurrentChat();if(!chat)return;
+ chat.messages=R.geminiMessages||[];chat.updated=Date.now();
+ const first=chat.messages.find(m=>m.role==="user")?.text||"";
+ if(first&&chat.title==="New chat")chat.title=first.slice(0,58)+(first.length>58?"…":"");
+ save();
+}
+function geminiEnsureChat(){
+ let chat=geminiCurrentChat();
+ if(!chat){chat={id:uid(),bookId:book.id,title:"New chat",created:Date.now(),updated:Date.now(),messages:[]};db.geminiChats??=[];db.geminiChats.push(chat);R.geminiChatId=chat.id;R.geminiMessages=chat.messages;save()}
+ return chat;
+}
+function geminiNewChat(){
+ if(!book||!R)return;
+ const chat={id:uid(),bookId:book.id,title:"New chat",created:Date.now(),updated:Date.now(),messages:[]};
+ db.geminiChats??=[];db.geminiChats.push(chat);R.geminiChatId=chat.id;R.geminiMessages=chat.messages;R.geminiHistoryOpen=false;save();geminiRender();
+}
+function geminiSelectChat(id){
+ const chat=db.geminiChats?.find(c=>c.id===id&&c.bookId===book?.id);if(!chat)return;
+ R.geminiChatId=chat.id;R.geminiMessages=chat.messages||[];R.geminiHistoryOpen=false;geminiRender();
+}
 function geminiRender(){
  const p=$("#gemini");if(!p)return;
- const messages=R?.geminiMessages||[];
- p.innerHTML=`<div class="ghead"><div><b>✦ Gemini</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="summary" title="Summarize the entire document">Σ Summary</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
- <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Gemini"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.summary?'<div class="gexport"><b>Do you want to export on Notes?</b><button class="pri" data-g-export="'+i+'">Yes</button><button data-g-dismiss="'+i+'">No</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Gemini</small><div class="gloading">Reading the document and preparing an answer…</div></div>':""}</div>
+ const messages=R?.geminiMessages||[],history=geminiChats().sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));
+ p.innerHTML=`<div class="ghead"><div><b>✦ Gemini</b><small>${esc(book?.name||"")}</small></div><button type="button" data-g="history" title="Previous chats">History (${history.length})</button><button type="button" data-g="new" title="Start a new chat">＋</button><button type="button" data-g="key" title="Change API key">⚙</button><button type="button" data-g="close" title="Close">×</button></div>
+ <div class="ghistory" ${R?.geminiHistoryOpen?"":"hidden"}>${history.length?history.map(h=>`<button type="button" class="ghitem ${h.id===R?.geminiChatId?"active":""}" data-g-chat="${esc(h.id)}"><span>${esc(h.title||"New chat")}</span><small>${new Date(h.updated||h.created).toLocaleDateString()}</small></button>`).join(""):'<small>No previous chats for this document.</small>'}</div>
+ <div class="gmessages" id="gmessages">${messages.map((m,i)=>`<div class="gmsg ${m.role}"><small>${m.role==="user"?"You":"Gemini"}</small><div>${m.html||geminiFormat(m.text)}</div>${m.summary?'<div class="gexport"><b>Save this summary to Notes?</b><button class="pri" data-g-export="'+i+'">Save</button><button data-g-dismiss="'+i+'">Dismiss</button></div>':""}</div>`).join("")}${geminiBusy?'<div class="gmsg model"><small>Gemini</small><div class="gloading">Reading the document and preparing an answer…</div></div>':""}</div>
  <form id="gform" class="gform"><textarea id="gquestion" rows="2" placeholder="Ask anything about this document…" ${geminiBusy?"disabled":""}></textarea><button class="pri" type="submit" ${geminiBusy?"disabled":""}>Send ↑</button></form>
- <div class="gfoot">Answers are restricted to this document. If the text does not support an answer, Gemini should say so.</div>`;
+ <div class="gfoot">Chats are saved locally on this device. Answers are based on this document.</div>`;
  const m=$("#gmessages");if(m)m.scrollTop=m.scrollHeight;
 }
-function geminiFormat(s){return String(s||"").split(/\n{2,}/).map(p=>"<p>"+esc(p).replace(/\n/g,"<br>")+"</p>").join("")}
+function geminiInline(s){return esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g,"$1<em>$2</em>").replace(/~~(.+?)~~/g,"<del>$1</del>")}
+function geminiFormat(s){
+ const blocks=String(s||"").replace(/\r/g,"").split(/\n{2,}/),out=[];
+ for(const block of blocks){const v=block.trim();if(!v)continue;
+  const code=v.match(/^```([^\n]*)\n([\s\S]*?)```$/);
+  if(code){out.push("<pre><code>"+esc(code[2])+"</code></pre>");continue}
+  const lines=v.split("\n");
+  if(lines.every(x=>/^\s*[-*•]\s+/.test(x))){out.push("<ul>"+lines.map(x=>"<li>"+geminiInline(x.replace(/^\s*[-*•]\s+/,""))+"</li>").join("")+"</ul>");continue}
+  if(lines.every(x=>/^\s*\d+[.)]\s+/.test(x))){out.push("<ol>"+lines.map(x=>"<li>"+geminiInline(x.replace(/^\s*\d+[.)]\s+/,""))+"</li>").join("")+"</ol>");continue}
+  if(/^#{1,3}\s/.test(v)){const n=v.match(/^#+/)[0].length;out.push("<h"+n+">"+geminiInline(v.slice(n).trim())+"</h"+n+">");continue}
+  if(/^>\s?/.test(v)){out.push("<blockquote>"+geminiInline(v.replace(/^>\s?/gm,"")).replace(/\n/g,"<br>")+"</blockquote>");continue}
+  out.push("<p>"+geminiInline(v).replace(/\n/g,"<br>")+"</p>");
+ }
+ return out.join("");
+}
 function geminiToggle(){
  if(!book||!R)return;
  const p=$("#gemini");p.hidden=!p.hidden;
- if(!p.hidden){geminiRender();if(!db.geminiApiKey)geminiEnsureKey().then(k=>{if(k&&book)geminiRender()})}
+ if(!p.hidden){
+  const latest=geminiChats().sort((a,b)=>(b.updated||b.created)-(a.updated||a.created))[0];
+  if(!R.geminiChatId&&latest){R.geminiChatId=latest.id;R.geminiMessages=latest.messages||[]}
+  geminiRender();
+  geminiEnsureKey().catch(e=>toast("Gemini key error: "+String(e.message||e)));
+ }
 }
 async function geminiDocumentChunks(){
  if(R.geminiChunks)return R.geminiChunks;
@@ -124,16 +167,16 @@ async function geminiSummarize(chunks,title,question=""){
  if(partial.length===1)return partial[0];
  return geminiCall(key,GEMINI_RULES,"Combine these partial summaries into one coherent, comprehensive summary of the entire document '"+title+"'. Remove repetition, preserve important points and caveats, do not add facts, and retain source labels where possible.\n\n"+partial.map((p,i)=>"PART "+(i+1)+"\n"+p).join("\n\n"),3000);
 }
-async function geminiSend(question,summary=false){
- if(geminiBusy||!book||!R)return;question=question.trim();if(!summary&&!question)return;
- R.geminiMessages??=[];if(!summary)R.geminiMessages.push({role:"user",text:question});
+async function geminiSend(question){
+ if(geminiBusy||!book||!R)return;question=question.trim();if(!question)return;
+ geminiEnsureChat();R.geminiMessages??=[];R.geminiMessages.push({role:"user",text:question});geminiPersist();
  geminiBusy=true;geminiRender();
  try{
   const chunks=await geminiDocumentChunks();
-  const isSummary=summary||/\b(summar(y|ize|ise)|give me a summary|résum(é|e|er)|fais un résumé)\b/i.test(question);
+  const isSummary=/\b(summar(y|ize|ise)|give me a summary|résum(é|e|er)|fais un résumé|summarise the (whole|entire) (book|document))\b/i.test(question);
   const answer=isSummary?await geminiSummarize(chunks,book.name,question):await geminiAnswer(question);
-  R.geminiMessages.push({role:"model",text:answer,summary:isSummary});
- }catch(e){R.geminiMessages.push({role:"model",text:"I couldn't complete that request: "+String(e.message||e)})}
+  R.geminiMessages.push({role:"model",text:answer,summary:isSummary});geminiPersist();
+ }catch(e){R.geminiMessages.push({role:"model",text:"I couldn't complete that request: "+String(e.message||e)});geminiPersist()}
  finally{geminiBusy=false;geminiRender()}
 }
 async function geminiExport(index){
@@ -148,10 +191,12 @@ async function geminiExport(index){
 }
 document.addEventListener("submit",e=>{if(e.target.id!=="gform")return;e.preventDefault();const q=$("#gquestion").value;$("#gquestion").value="";geminiSend(q)});
 document.addEventListener("click",async e=>{
- const b=e.target.closest("[data-g],[data-g-export],[data-g-dismiss]");if(!b)return;
+ const b=e.target.closest("[data-g],[data-g-export],[data-g-dismiss],[data-g-chat]");if(!b)return;
  if(b.dataset.g==="close"){$("#gemini").hidden=true;return}
- if(b.dataset.g==="summary")return geminiSend("Summarize the entire document.",true);
- if(b.dataset.g==="key"){await TR.core.invoke("gemini_key_delete");delete db.geminiApiKey;save();const k=await geminiEnsureKey();if(k)geminiRender();return}
+ if(b.dataset.g==="history"){R.geminiHistoryOpen=!R.geminiHistoryOpen;geminiRender();return}
+ if(b.dataset.g==="new"){geminiNewChat();return}
+ if(b.dataset.g==="key"){try{await TR.core.invoke("gemini_key_delete");delete db.geminiApiKey;save();const k=await geminiEnsureKey();if(k)geminiRender()}catch(e){toast("Could not update Gemini key: "+String(e.message||e))}return}
+ if(b.dataset.gChat)return geminiSelectChat(b.dataset.gChat);
  if(b.dataset.gExport!=null)return geminiExport(+b.dataset.gExport);
- if(b.dataset.gDismiss!=null){const m=R?.geminiMessages?.[+b.dataset.gDismiss];if(m)m.summary=false;geminiRender()}
+ if(b.dataset.gDismiss!=null){const m=R?.geminiMessages?.[+b.dataset.gDismiss];if(m){m.summary=false;geminiPersist()}geminiRender()}
 });
