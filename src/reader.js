@@ -33,12 +33,32 @@ return{n:chs.length,txt,toc,title,cover:coff!=null?rec(first+coff):null,ch:async
 async function loadDocx(path){
  const z=unzip(new Uint8Array(await I("read_file",{path}))),xml=X_L(await z.text("word/document.xml")),W="http://schemas.openxmlformats.org/wordprocessingml/2006/main",body=xml.getElementsByTagNameNS(W,"body")[0];
  if(xml.querySelector("parsererror")||!body)throw Error("This DOCX document is damaged or unsupported.");
- const get=(el,n)=>el?.getElementsByTagNameNS(W,n)[0],safe=s=>esc(String(s??"")),blocks=[],plain=[],toc=[],sections=[];let current={title:"Document",parts:[]},hno=0;
+ const get=(el,n)=>el?.getElementsByTagNameNS(W,n)[0],safe=s=>esc(String(s??"")),blocks=[],plain=[],toc=[],sections=[],nodes=[...body.children];let current={title:"Document",parts:[]},hno=0;
+ const headingInfo=node=>{
+  if(node.localName!=="p")return null;
+  const tx=[...node.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("").trim();
+  if(!tx)return null;
+  const style=get(get(node,"pPr"),"pStyle")?.getAttributeNS(W,"val")||"",m=style.match(/heading\s*([1-6])/i);
+  const chapter=/^(?:chapter|chapitre)\s+(?:number\s+)?(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/i.test(tx);
+  const numbered=/^\s*\d{1,2}\s*[.):\-]\s+[A-ZÀ-ÖØ-Þ]/.test(tx)||/^\s*[ivxlcdm]{1,6}\s*[.):\-]\s+[A-ZÀ-ÖØ-Þ]/i.test(tx);
+  const level=m?+m[1]:/^(title|subtitle)$/i.test(style)?1:(chapter||numbered)?1:0;
+  return level?{level,tx,chapter,numbered}:null;
+ };
+ const infos=new Map(nodes.map(node=>[node,headingInfo(node)]));
+ const headingNodes=nodes.filter(node=>infos.get(node));
+ const explicitStarts=headingNodes.filter(node=>{const h=infos.get(node);return h.chapter||h.numbered});
+ let sectionStarts;
+ if(explicitStarts.length>=2)sectionStarts=new Set(explicitStarts);
+ else{
+  const counts=new Map();for(const node of headingNodes){const level=infos.get(node).level;counts.set(level,(counts.get(level)||0)+1)}
+  const chosen=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)||b-a)[0];
+  sectionStarts=new Set(chosen===undefined?[]:headingNodes.filter(node=>infos.get(node).level===chosen));
+ }
  const runs=p=>[...p.children].filter(r=>r.localName=="r").map(r=>{const tx=[...r.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("")+(get(r,"tab")?"\t":"")+(get(r,"br")?"\n":"");if(!tx)return "";const pr=get(r,"rPr"),b=!!get(pr,"b"),i=!!get(pr,"i"),u=!!get(pr,"u");return(b?"<strong>":"")+(i?"<em>":"")+(u?"<u>":"")+safe(tx)+(u?"</u>":"")+(i?"</em>":"")+(b?"</strong>":"")}).join("");
- for(const node of [...body.children]){
+ for(const node of nodes){
   if(node.localName=="p"){const tx=[...node.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join("");if(!tx.trim()){blocks.push("<p></p>");plain.push("");continue}
-   const style=get(get(node,"pPr"),"pStyle")?.getAttributeNS(W,"val")||"",m=style.match(/heading\s*([1-6])/i),level=m?+m[1]:/^(title|subtitle)$/i.test(style)?1:0,tag=level?"h"+level:"p",id=level?"docx-heading-"+(++hno):"";
-   if(level){toc.push({t:tx.trim(),u:0,f:id,d:level-1});if(level==1){if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\n")});current={title:tx.trim(),parts:[]}}}
+   const info=infos.get(node),level=info?.level||0,tag=level?"h"+level:"p",id=level?"docx-heading-"+(++hno):"";
+   if(level){toc.push({t:tx.trim(),u:0,f:id,d:level-1});if(sectionStarts.has(node)){if(current.parts.length)sections.push({title:current.title,text:current.parts.join("\n")});current={title:tx.trim(),parts:[]}}}
    current.parts.push(tx);plain.push(tx);blocks.push("<"+tag+(id?' id="'+id+'"':"")+">"+(runs(node)||safe(tx))+"</"+tag+">");
   }else if(node.localName=="tbl"){const rows=[...node.getElementsByTagNameNS(W,"tr")].map(tr=>"<tr>"+[...tr.children].filter(c=>c.localName=="tc").map(tc=>"<td>"+[...tc.getElementsByTagNameNS(W,"p")].map(p=>runs(p)||safe([...p.getElementsByTagNameNS(W,"t")].map(n=>n.textContent).join(""))).join("<br>")+"</td>").join("")+"</tr>");if(rows.length){blocks.push("<table><tbody>"+rows.join("")+"</tbody></table>");plain.push("[Table] "+rows.join(" ").replace(/<[^>]+>/g," "))}}
  }
