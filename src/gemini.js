@@ -34,8 +34,18 @@ async function geminiEnsureKey(force=false){
  })();
  try{return await geminiKeyPromise}finally{geminiKeyPromise=null}
 }
-function geminiChats(){db.geminiChats??=[];return db.geminiChats.filter(c=>c.bookId===book?.id)}
-function geminiCurrentChat(){return db.geminiChats?.find(c=>c.id===R?.geminiChatId&&c.bookId===book?.id)}
+function geminiBookKey(){
+ if(!book)return "";
+ if(!book.id){book.id=uid();save()}
+ return String(book.id)+"::"+String(book.path||book.name||"");
+}
+function geminiChats(){
+ db.geminiChats??=[];const key=geminiBookKey();let migrated=false;
+ for(const chat of db.geminiChats){if(!chat.bookKey&&chat.bookId===book?.id){chat.bookKey=key;chat.bookPath=book?.path||"";migrated=true}}
+ if(migrated)save();
+ return db.geminiChats.filter(chat=>chat.bookKey===key);
+}
+function geminiCurrentChat(){const key=geminiBookKey();return db.geminiChats?.find(chat=>chat.id===R?.geminiChatId&&chat.bookKey===key)}
 function geminiPersist(){
  const chat=geminiCurrentChat();if(!chat)return;
  chat.messages=R.geminiMessages||[];chat.updated=Date.now();
@@ -45,16 +55,16 @@ function geminiPersist(){
 }
 function geminiEnsureChat(){
  let chat=geminiCurrentChat();
- if(!chat){chat={id:uid(),bookId:book.id,title:"New chat",created:Date.now(),updated:Date.now(),messages:[]};db.geminiChats??=[];db.geminiChats.push(chat);R.geminiChatId=chat.id;R.geminiMessages=chat.messages;save()}
+ if(!chat){chat={id:uid(),bookId:book.id,bookKey:geminiBookKey(),bookPath:book.path||"",title:"New chat",created:Date.now(),updated:Date.now(),messages:[]};db.geminiChats??=[];db.geminiChats.push(chat);R.geminiChatId=chat.id;R.geminiMessages=chat.messages;save()}
  return chat;
 }
 function geminiNewChat(){
  if(!book||!R)return;
- const chat={id:uid(),bookId:book.id,title:"New chat",created:Date.now(),updated:Date.now(),messages:[]};
+ const chat={id:uid(),bookId:book.id,bookKey:geminiBookKey(),bookPath:book.path||"",title:"New chat",created:Date.now(),updated:Date.now(),messages:[]};
  db.geminiChats??=[];db.geminiChats.push(chat);R.geminiChatId=chat.id;R.geminiMessages=chat.messages;R.geminiHistoryOpen=false;save();geminiRender();
 }
 function geminiSelectChat(id){
- const chat=db.geminiChats?.find(c=>c.id===id&&c.bookId===book?.id);if(!chat)return;
+ const key=geminiBookKey(),chat=db.geminiChats?.find(c=>c.id===id&&c.bookKey===key);if(!chat)return;
  R.geminiChatId=chat.id;R.geminiMessages=chat.messages||[];R.geminiHistoryOpen=false;geminiRender();
 }
 function geminiRender(focusInput=false){
@@ -68,18 +78,51 @@ function geminiRender(focusInput=false){
  const m=$("#gmessages");if(m)m.scrollTop=m.scrollHeight;
  if(focusInput&&!geminiBusy)$("#gquestion")?.focus({preventScroll:true});
 }
-function geminiInline(s){return esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g,"$1<em>$2</em>").replace(/~~(.+?)~~/g,"<del>$1</del>")}
-function geminiFormat(s){
- const blocks=String(s||"").replace(/\r/g,"").split(/\n{2,}/),out=[];
- for(const block of blocks){const v=block.trim();if(!v)continue;
-  const code=v.match(/^```([^\n]*)\n([\s\S]*?)```$/);
-  if(code){out.push("<pre><code>"+esc(code[2])+"</code></pre>");continue}
-  const lines=v.split("\n");
-  if(lines.every(x=>/^\s*[-*•]\s+/.test(x))){out.push("<ul>"+lines.map(x=>"<li>"+geminiInline(x.replace(/^\s*[-*•]\s+/,""))+"</li>").join("")+"</ul>");continue}
-  if(lines.every(x=>/^\s*\d+[.)]\s+/.test(x))){out.push("<ol>"+lines.map(x=>"<li>"+geminiInline(x.replace(/^\s*\d+[.)]\s+/,""))+"</li>").join("")+"</ol>");continue}
-  if(/^#{1,3}\s/.test(v)){const n=v.match(/^#+/)[0].length;out.push("<h"+n+">"+geminiInline(v.slice(n).trim())+"</h"+n+">");continue}
-  if(/^>\s?/.test(v)){out.push("<blockquote>"+geminiInline(v.replace(/^>\s?/gm,"")).replace(/\n/g,"<br>")+"</blockquote>");continue}
-  out.push("<p>"+geminiInline(v).replace(/\n/g,"<br>")+"</p>");
+function geminiMath(source,display=false){
+ const expression=String(source||"").trim().replace(/\\\\([A-Za-z]+)/g,"\\$1");
+ try{if(window.katex?.renderToString)return window.katex.renderToString(expression,{displayMode:display,throwOnError:false,strict:"ignore",trust:false,output:"htmlAndMathml"})}catch{}
+ return "<code>"+esc(expression)+"</code>";
+}
+function geminiInline(source){
+ let value=String(source||"").replace(/\\\\\(/g,"\\(").replace(/\\\\\)/g,"\\)");
+ const math=[];
+ value=value.replace(/\\\(([\s\S]+?)\\\)|\$([^$\n]+)\$/g,(_,latex,dollar)=>{const token="NOTIAMATH"+math.length+"TOKEN";math.push(geminiMath(latex??dollar,false));return token});
+ let html=esc(value).replace(/\x60([^\x60]+)\x60/g,"<code>$1</code>").replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g,"$1<em>$2</em>").replace(/~~(.+?)~~/g,"<del>$1</del>");
+ math.forEach((rendered,i)=>{html=html.replace("NOTIAMATH"+i+"TOKEN",rendered)});
+ return html;
+}
+function geminiTable(lines){
+ const cells=line=>line.trim().replace(/^\|/,"").replace(/\|\s*\\?$/,"").split("|").map(cell=>cell.trim());
+ const headers=cells(lines[0]),align=cells(lines[1]).map(cell=>cell.startsWith(":")&&cell.endsWith(":")?"center":cell.endsWith(":")?"right":"left");
+ const rows=lines.slice(2).map(cells);
+ return '<div class="gtable-wrap"><table><thead><tr>'+headers.map((cell,i)=>'<th style="text-align:'+(align[i]||"left")+'">'+geminiInline(cell)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+headers.map((_,i)=>'<td style="text-align:'+(align[i]||"left")+'">'+geminiInline(row[i]||"")+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+}
+function geminiFormat(source){
+ const text=String(source||"").replace(/\r/g,"").replace(/\\\|/g,"|");
+ const lines=text.split("\n"),out=[];let i=0;
+ const isTableRule=line=>/^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line.replace(/\\\|/g,"|").replace(/\\\s*$/,""));
+ while(i<lines.length){
+  const line=lines[i],trim=line.trim();if(!trim){i++;continue}
+  if(/^\x60{3}/.test(trim)){const code=[];i++;while(i<lines.length&&!/^\s*\x60{3}/.test(lines[i]))code.push(lines[i++]);i++;out.push("<pre><code>"+esc(code.join("\n"))+"</code></pre>");continue}
+  if(trim==="$$"||trim.startsWith("$$")||trim==="\\["){
+   let latex=trim==="$$"||trim==="\\["?"":trim.slice(2,-2);i++;
+   while(i<lines.length&&lines[i].trim()!=="$$"&&lines[i].trim()!=="\\]"){latex+=(latex?"\n":"")+lines[i++]}
+   i++;out.push('<div class="gmath-display">'+geminiMath(latex,true)+'</div>');continue;
+  }
+  const normalized=trim.replace(/\\\|/g,"|").replace(/\\\s*$/,"");
+  const next=(lines[i+1]||"").replace(/\\\|/g,"|").replace(/\\\s*$/,"");
+  if(normalized.includes("|")&&isTableRule(next)){
+   const rows=[normalized,next];i+=2;
+   while(i<lines.length&&lines[i].trim().includes("|")){rows.push(lines[i++].trim().replace(/\\\|/g,"|").replace(/\\\s*$/,""))}
+   out.push(geminiTable(rows));continue;
+  }
+  if(/^#{1,3}\s/.test(trim)){const n=trim.match(/^#+/)[0].length;out.push("<h"+n+">"+geminiInline(trim.slice(n).trim())+"</h"+n+">");i++;continue}
+  if(/^\s*[-*•]\s+/.test(line)){const items=[];while(i<lines.length&&/^\s*[-*•]\s+/.test(lines[i]))items.push("<li>"+geminiInline(lines[i++].replace(/^\s*[-*•]\s+/,""))+"</li>");out.push("<ul>"+items.join("")+"</ul>");continue}
+  if(/^\s*\d+[.)]\s+/.test(line)){const items=[];while(i<lines.length&&/^\s*\d+[.)]\s+/.test(lines[i]))items.push("<li>"+geminiInline(lines[i++].replace(/^\s*\d+[.)]\s+/,""))+"</li>");out.push("<ol>"+items.join("")+"</ol>");continue}
+  if(/^>\s?/.test(trim)){const quote=[];while(i<lines.length&&/^>\s?/.test(lines[i].trim()))quote.push(geminiInline(lines[i++].trim().replace(/^>\s?/,"")));out.push("<blockquote>"+quote.join("<br>")+"</blockquote>");continue}
+  const paragraph=[line];i++;
+  while(i<lines.length&&lines[i].trim()&&!/^#{1,3}\s|^\s*[-*•]\s+|^\s*\d+[.)]\s+|^>\s?|^\x60{3}/.test(lines[i])&&!(lines[i].includes("|")&&isTableRule((lines[i+1]||"").replace(/\\\|/g,"|"))))paragraph.push(lines[i++]);
+  out.push("<p>"+geminiInline(paragraph.join("\n")).replace(/\n/g,"<br>")+"</p>");
  }
  return out.join("");
 }
@@ -166,7 +209,7 @@ async function geminiLocateChapter(chunks,number,key){
  const groups=[];
  for(const chunk of chunks){let group=groups[groups.length-1];if(!group||group.title!==chunk.title){group={title:chunk.title,chunks:[]};groups.push(group)}group.chunks.push(chunk)}
  if(!groups.length)return null;
- const entries=groups.slice(0,320).map((g,i)=>({id:"SECTION_"+(i+1),title:g.title,excerpt:g.chunks.map(x=>x.text).join(" ").slice(0,520)}));
+ const entries=groups.slice(0,100).map((g,i)=>({id:"SECTION_"+(i+1),title:g.title,excerpt:g.chunks.map(x=>x.text).join(" ").slice(0,120)}));
  const outline=entries.map(x=>x.id+" | "+x.title+" | "+x.excerpt).join("\n");
  const prompt="Find the exact content range for chapter "+number+" of this book. The document may use unnumbered chapter titles, Roman numerals, named headings, or page-only text. Use both heading names and excerpts to identify the chapter. Return ONLY JSON: {\"found\":true,\"start\":\"SECTION_N\",\"nextStart\":\"SECTION_M\"}. start must be the exact section ID where the requested chapter begins. nextStart must be the exact section ID where the next chapter begins, or an empty string if the requested chapter continues to the end. Exclude front matter, contents pages, prefaces, indexes and appendices unless they are the requested chapter. If the chapter cannot be identified confidently, return {\"found\":false}. Never invent section IDs or page ranges.\n\nDOCUMENT SECTIONS:\n"+outline;
  const answer=await geminiCall(key,GEMINI_RULES,prompt,500,"low");
@@ -260,39 +303,58 @@ function geminiAllChaptersRequested(question){
  const q=String(question||"");
  return /\b(?:all|each|every)\b.{0,35}\bchapters?\b|\bchapters?\b.{0,35}\b(?:all|each|every)\b|\b(?:summari[sz]e|summary|résume|résumé)\s+(?:all\s+)?(?:the\s+)?chapters\b|\bchapters?\s+\d+\s*(?:-|to|through|and)\s*\d+\b|\b(?:tous les chapitres|chaque chapitre|toutes les sections)\b/i.test(q);
 }
+function geminiSummarySegments(text,limit=5200){
+ const source=String(text||"");const parts=[];let start=0;
+ while(start<source.length){let end=Math.min(source.length,start+limit);if(end<source.length){const cut=source.lastIndexOf("\n",end);if(cut>start+limit*.6)end=cut;else{const space=source.lastIndexOf(" ",end);if(space>start+limit*.6)end=space}}if(end<=start)end=Math.min(source.length,start+limit);parts.push(source.slice(start,end));start=end}
+ return parts;
+}
+async function geminiReduceSummaries(items,title,sectionTitle,key){
+ let level=items.slice(),round=1;
+ while(level.length>1){
+  const batches=[];let batch=[],size=0;
+  for(const item of level){const value=String(item||"");if(batch.length&&size+value.length>4800){batches.push(batch);batch=[];size=0}batch.push(value);size+=value.length}
+  if(batch.length)batches.push(batch);
+  const next=[];
+  for(const group of batches){
+   const prompt="Combine these partial notes into one accurate, readable summary of "+sectionTitle+" in '"+title+"'. Preserve every distinct important argument, definition, example and conclusion. Remove repetition, but do not silently drop a topic. Use clear headings or bullets only where useful. Keep citations/source labels that are present. Do not add outside knowledge. This is consolidation pass "+round+".\n\n"+group.join("\n\n---\n\n");
+   next.push(await geminiCall(key,GEMINI_RULES,prompt,900,"low"));
+  }
+  level=next;round++;
+ }
+ return level[0]||"No readable text was extracted from this section.";
+}
+async function geminiSummarizeUnit(chunks,title,sectionTitle,key){
+ const parts=[];
+ for(const chunk of chunks){
+  const segments=geminiSummarySegments(chunk.text);
+  for(let i=0;i<segments.length;i++){
+   const prompt="Summarize this excerpt from "+sectionTitle+" in '"+title+"'. This is excerpt "+(i+1)+" of "+segments.length+" from source "+chunk.source+". Capture the actual ideas, arguments, formulas, definitions and examples; do not invent or use outside knowledge. Keep the summary concise but retain all meaningful points. Cite the source label.\n\n"+segments[i];
+   parts.push("["+chunk.source+"] "+await geminiCall(key,GEMINI_RULES,prompt,700,"low"));
+  }
+ }
+ return geminiReduceSummaries(parts,title,sectionTitle,key);
+}
 async function geminiSummarize(chunks,title,question="",key){
- const allChapters=geminiAllChaptersRequested(question),chapter=allChapters?null:geminiRequestedChapter(question);let chapterTitle="";
+ const allChapters=geminiAllChaptersRequested(question),chapter=allChapters?null:geminiRequestedChapter(question);
  if(chapter){
   const matching=await geminiChapterChunks(chunks,chapter,key);
   if(!matching){const titles=[...new Set(chunks.map(c=>c.title))].filter(t=>!/^Page \d+$/.test(t)).slice(0,20);throw Error("I couldn't confidently locate chapter "+chapter+". Sections detected: "+(titles.join("; ")||"no readable headings")+".")}
-  chunks=matching;chapterTitle=matching[0]?.title||("Chapter "+chapter);
+  const chapterTitle=matching[0]?.title||("Chapter "+chapter);
+  return "## "+chapterTitle+"\n\n"+await geminiSummarizeUnit(matching,title,chapterTitle,key);
  }
- const render=items=>items.map(c=>"["+c.source+" | "+c.title+"]\n"+c.text).join("\n\n---\n\n");
- if(allChapters){
-  const groups=geminiChapterGroups(chunks);
-  if(groups.length<2)throw Error("Notia could not identify separate chapter sections in this book. The document text is available, but its chapter boundaries are not clear enough to guarantee a complete chapter-by-chapter summary.");
-  const units=groups.map((group,i)=>({number:geminiChapterNumberFromTitle(group.title)||i+1,title:group.title,text:render(group.chunks)}));
-  const batches=[];let current=[],size=0;
-  for(const unit of units){const block="CHAPTER "+unit.number+" — "+unit.title+"\n"+unit.text;if(size+block.length>220000&&current.length){batches.push(current);current=[];size=0}current.push(block);size+=block.length}
-  if(current.length)batches.push(current);
-  const outputs=[];
-  for(let i=0;i<batches.length;i++){
-   const prompt="Produce a complete chapter-by-chapter summary of the book '"+title+"'. The supplied source is divided into "+units.length+" chapter units, in reading order. You MUST produce exactly "+batches[i].length+" separate numbered chapter sections for this batch, in the same order. Do not omit, merge, rename, or invent chapters. For every chapter, explain its main events or arguments, important concepts and examples, and how it contributes to the book. Keep each chapter distinct. If an excerpt is too thin, say so rather than filling gaps. Use the exact chapter title and cite its source labels.\n\n"+batches[i].join("\n\n");
-   outputs.push(await geminiCall(key,GEMINI_RULES,prompt,Math.min(14000,1800*batches[i].length),"medium"));
-  }
-  return outputs.join("\n\n---\n\n");
+ const groups=geminiChapterGroups(chunks);
+ if(allChapters&&groups.length<2)throw Error("Notia could not identify separate chapter boundaries in this document, so it cannot guarantee a complete chapter-by-chapter summary.");
+ const units=groups.length?groups:[{title:title||"Document",chunks}];
+ const summaries=[];
+ for(let i=0;i<units.length;i++){
+  const unit=units[i],label=unit.title||("Section "+(i+1));
+  const summary=await geminiSummarizeUnit(unit.chunks,title,label,key);
+  summaries.push("## "+label+"\n\n"+summary);
  }
- const body=render(chunks);
- if(body.length<=360000){
-  const prompt=chapterTitle?"Write a clear, detailed summary of the chapter '"+chapterTitle+"' in the book '"+title+"'. Cover its central argument or events, important concepts, examples and conclusion.":"Write a coherent, well-structured summary of the book '"+title+"'. Cover its central thesis or narrative, main ideas, important arguments, examples, and conclusion.";
-  return geminiCall(key,GEMINI_RULES,prompt+" Use only the supplied text. Do not invent facts or use outside knowledge. Cite source labels.\n\n"+body,6000,"medium");
- }
- const batches=[];let current="",size=0;
- for(const chunk of chunks){const block="["+chunk.source+" | "+chunk.title+"]\n"+chunk.text;if(size+block.length>180000&&current){batches.push(current);current="";size=0}current+=(current?"\n\n---\n\n":"")+block;size+=block.length}
- if(current)batches.push(current);
- const outputs=[];
- for(let i=0;i<batches.length;i++)outputs.push(await geminiCall(key,GEMINI_RULES,"Summarize this part of '"+title+"' in a structured way. Preserve important arguments, events, examples and caveats; do not invent facts or use outside knowledge. Identify the source section labels. This is part "+(i+1)+" of "+batches.length+".\n\n"+batches[i],5000,"medium"));
- return outputs.join("\n\n---\n\n");
+ if(allChapters)return summaries.join("\n\n");
+ if(summaries.length===1)return summaries[0];
+ const overview=await geminiReduceSummaries(summaries,title,"the complete book",key);
+ return "## Summary of "+title+"\n\n"+overview;
 }
 async function geminiSend(question){
  if(geminiBusy||!book||!R)return;

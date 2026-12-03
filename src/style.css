@@ -195,3 +195,15 @@ dialog .lock-entry button{flex:0 0 auto;min-width:58px}
 @keyframes groq-spin{to{transform:rotate(360deg)}}
 @keyframes groq-dots{0%,80%,100%{opacity:.35;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
 @media(prefers-reduced-motion:reduce){.gloading:before,.gloading:after{animation:none}}
+
+
+/* Groq answer typography: readable tables, equations and code */
+.gtable-wrap{max-width:100%;overflow-x:auto;margin:10px 0;border:1px solid var(--ln);border-radius:8px}
+.gmsg table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.5;min-width:420px}
+.gmsg th,.gmsg td{padding:8px 10px;border-bottom:1px solid var(--ln);border-right:1px solid var(--ln);vertical-align:top;text-align:left}
+.gmsg th{font-weight:650;background:color-mix(in srgb,var(--ac) 9%,var(--pn))}
+.gmsg tr:last-child td{border-bottom:0}.gmsg th:last-child,.gmsg td:last-child{border-right:0}
+.gmath-display{max-width:100%;overflow-x:auto;padding:9px 4px;text-align:center}
+.gmsg .katex{font-size:1.04em}.gmsg .katex-display{margin:.55em 0;overflow-x:auto;overflow-y:hidden}
+.gmsg pre{max-width:100%;overflow:auto;padding:10px;border:1px solid var(--ln);border-radius:7px;background:var(--bg)}
+.gmsg code{overflow-wrap:anywhere}

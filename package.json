@@ -5,7 +5,7 @@
  "scripts": {
   "vendor": "node scripts/vendor.js",
   "icons": "tauri icon src/icon.svg",
-  "build": "tauri build"
+  "build": "npm run vendor && tauri build"
  },
  "dependencies": {
   "jsdom": "^30.1.3",
