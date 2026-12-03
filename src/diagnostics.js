@@ -35,7 +35,7 @@
    return;
   }
   record(event.message||"Uncaught JavaScript error",(event.error&&event.error.stack)||((event.filename||"")+" line "+(event.lineno||"?")+":"+(event.colno||"?")));
- });
+ },true);
  addEventListener("unhandledrejection",event=>{
   const reason=event.reason;
   record("Unhandled asynchronous error: "+short(reason?.message||reason||"Unknown rejection"),reason?.stack||"No stack trace available");
