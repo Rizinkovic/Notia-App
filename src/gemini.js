@@ -248,17 +248,17 @@ function geminiChapterGroups(chunks){
 }
 function geminiAllChaptersRequested(question){
  const q=String(question||"");
- return /\b(?:all|each|every)\b.{0,35}\bchapters?\b|\bchapters?\b.{0,35}\b(?:all|each|every)\b|\b(?:summari[sz]e|summary|résume|résumé)\s+(?:all\s+)?(?:the\s+)?chapters?\b/i.test(q);
+ return /\b(?:all|each|every)\b.{0,35}\bchapters?\b|\bchapters?\b.{0,35}\b(?:all|each|every)\b|\b(?:summari[sz]e|summary|résume|résumé)\s+(?:all\s+)?(?:the\s+)?chapters?\b|\bchapters?\s+\d+\s*(?:-|to|through|and)\s*\d+\b|\b(?:tous les chapitres|chaque chapitre|toutes les sections)\b/i.test(q);
 }
 async function geminiSummarize(chunks,title,question="",key){
- const chapter=geminiRequestedChapter(question);let chapterTitle="";
+ const allChapters=geminiAllChaptersRequested(question),chapter=allChapters?null:geminiRequestedChapter(question);let chapterTitle="";
  if(chapter){
   const matching=await geminiChapterChunks(chunks,chapter,key);
   if(!matching){const titles=[...new Set(chunks.map(c=>c.title))].filter(t=>!/^Page \d+$/.test(t)).slice(0,20);throw Error("I couldn't confidently locate chapter "+chapter+". Sections detected: "+(titles.join("; ")||"no readable headings")+".")}
   chunks=matching;chapterTitle=matching[0]?.title||("Chapter "+chapter);
  }
  const render=items=>items.map(c=>"["+c.source+" | "+c.title+"]\n"+c.text).join("\n\n---\n\n");
- if(!chapter&&geminiAllChaptersRequested(question)){
+ if(allChapters){
   const groups=geminiChapterGroups(chunks);
   if(groups.length<2)throw Error("Notia could not identify separate chapter sections in this book. The document text is available, but its chapter boundaries are not clear enough to guarantee a complete chapter-by-chapter summary.");
   const units=groups.map((group,i)=>({number:geminiChapterNumberFromTitle(group.title)||i+1,title:group.title,text:render(group.chunks)}));
