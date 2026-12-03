@@ -289,6 +289,7 @@ async function geminiSend(question){
  question=String(question||"").trim();if(!question)return;
  try{
   const key=await geminiEnsureKey();if(!key)return;
+  const questionInput=$("#gquestion");if(questionInput)questionInput.value="";
   geminiEnsureChat();R.geminiMessages??=[];R.geminiMessages.push({role:"user",text:question});geminiPersist();
   geminiBusy=true;geminiRender();
   const chunks=await geminiDocumentChunks();
@@ -312,7 +313,7 @@ async function geminiExport(index){
  m.exported=true;geminiRender();
  if(await ask("Export this summary as a PDF now?")&&typeof exp==="function")await exp("pdf");
 }
-document.addEventListener("submit",e=>{if(e.target.id!=="gform")return;e.preventDefault();const q=$("#gquestion").value;$("#gquestion").value="";geminiSend(q)});
+document.addEventListener("submit",e=>{if(e.target.id!=="gform")return;e.preventDefault();geminiSend($("#gquestion")?.value||"")});
 document.addEventListener("click",async e=>{
  const b=e.target.closest("[data-g],[data-g-export],[data-g-dismiss],[data-g-chat]");if(!b)return;
  if(b.dataset.g==="close"){$("#gemini").hidden=true;return}
