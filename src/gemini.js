@@ -118,7 +118,7 @@ async function geminiDocumentChunks(){
    heads.sort((a,b)=>a.page-b.page);
    const starts=[];
    for(const item of heads){const last=starts[starts.length-1];if(last&&last.page===item.page)last.title+=" / "+item.title;else starts.push({...item})}
-   if(starts.length)sections=starts.map((x,i)=>({title:x.title,depth:x.depth,source:"Pages "+x.page+"–"+((starts[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,starts[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
+   if(starts.length){const front=starts[0].page>1?[{title:"Front matter",depth:0,source:"Pages 1–"+(starts[0].page-1),text:pages.slice(0,starts[0].page-1).map(p=>p.text).join("\n")}]:[];sections=[...front,...starts.map((x,i)=>({title:x.title,depth:x.depth,source:"Pages "+x.page+"–"+((starts[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,starts[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}))]}
    else{const detected=[];for(const page of pages){const title=geminiHeadingFromText(page.text);if(title)detected.push({title,page:page.page})}
     if(detected.length)sections=detected.map((x,i)=>({title:x.title,depth:0,source:"Pages "+x.page+"–"+((detected[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,detected[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
     else sections=pages.map(p=>({title:p.title,source:p.title,text:p.text,depth:99}));
