@@ -140,19 +140,20 @@ function geminiResolveChapter(chunks,number){
  return candidates[number-1]?.chunks||null;
 }
 async function geminiLocateChapter(chunks,number,key){
- const groups=[];for(const chunk of chunks){let g=groups[groups.length-1];if(!g||g.title!==chunk.title){g={title:chunk.title,chunks:[]};groups.push(g)}g.chunks.push(chunk)}
- if(!groups.length)return null;
- if(groups.some(g=>!/^Page \\d+$/.test(g.title)))return null;
- const outline=groups.slice(0,240).map(g=>g.title+" | "+g.chunks.map(x=>x.text).join(" ").slice(0,420)).join("\\n");
- const prompt="Identify the exact boundaries of chapter "+number+" in this book using only the page excerpts below. A chapter begins only where its heading or unmistakable opening is visible. Return ONLY JSON with this shape: {\\"found\\":true,\\"start\\":\\"Page N\\",\\"nextStart\\":\\"Page M\\"}. nextStart is the first page of the next chapter, or an empty string if chapter "+number+" continues to the end. If the chapter cannot be identified confidently, return {\\"found\\":false}. Never guess page numbers.\n\nPAGE EXCERPTS:\n"+outline;
+ const groups=[];
+ for(const chunk of chunks){let group=groups[groups.length-1];if(!group||group.title!==chunk.title){group={title:chunk.title,chunks:[]};groups.push(group)}group.chunks.push(chunk)}
+ if(!groups.length||groups.some(g=>!/^Page \d+$/.test(g.title)))return null;
+ const outline=groups.slice(0,240).map(g=>g.title+" | "+g.chunks.map(x=>x.text).join(" ").slice(0,420)).join("\n");
+ const prompt="Identify the exact boundaries of chapter "+number+" in this book using only the page excerpts below. A chapter begins only where its heading or unmistakable opening is visible. Return ONLY JSON with this shape: {\"found\":true,\"start\":\"Page N\",\"nextStart\":\"Page M\"}. nextStart is the first page of the next chapter, or an empty string if chapter "+number+" continues to the end. If the chapter cannot be identified confidently, return {\"found\":false}. Never guess page numbers.\n\nPAGE EXCERPTS:\n"+outline;
  const answer=await geminiCall(key,GEMINI_RULES,prompt,350,"low");
- const raw=answer.replace(/^\s*```(?:json)?/i,"").replace(/```\s*$/,"").trim();
- let data;try{data=JSON.parse(raw)}catch{const m=raw.match(/\\{[\\s\\S]*\\}/);if(m)try{data=JSON.parse(m[0])}catch{}}
+ const raw=answer.replace(/^\s*\x60{3}(?:json)?/i,"").replace(/\x60{3}\s*$/,"").trim();
+ let data;
+ try{data=JSON.parse(raw)}catch{const match=raw.match(/\{[\s\S]*\}/);if(match){try{data=JSON.parse(match[0])}catch{}}}
  if(!data?.found||typeof data.start!=="string")return null;
  const start=groups.findIndex(g=>g.title===data.start);if(start<0)return null;
  const end=data.nextStart?groups.findIndex(g=>g.title===data.nextStart):groups.length;
- if(end!==-1&&end<=start)return null;
- return groups.slice(start,end<0?groups.length:end).flatMap(g=>g.chunks);
+ if((data.nextStart&&end<0)||end<=start)return null;
+ return groups.slice(start,end).flatMap(g=>g.chunks);
 }
 async function geminiChapterChunks(chunks,number,key){
  return geminiResolveChapter(chunks,number)||await geminiLocateChapter(chunks,number,key);
@@ -171,7 +172,7 @@ function geminiRank(chunks,question){
 }
 async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="medium"){
  const url="https://generativelanguage.googleapis.com/v1beta/interactions";
- const payload={model:GEMINI_MODEL,system_instruction:system,input:prompt,store:false,generation_config:{temperature:0.2,thinking_level:thinkingLevel,max_output_tokens:maxTokens}};
+ const payload={model:GEMINI_MODEL,system_instruction:system,input:prompt,store:false,generation_config:{temperature:1.0,thinking_level:thinkingLevel,max_output_tokens:maxTokens}};
  let lastError=null;
  for(let attempt=0;attempt<4;attempt++){
   let response,data;
