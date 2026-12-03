@@ -161,3 +161,14 @@ body>aside:first-child>.foot button:hover{background:var(--ho);border-color:var(
 #ls .lock-message{min-height:18px;color:#dc5555;font-size:12px;line-height:1.4}
 #ls .lock-footer{padding-top:14px;border-top:1px solid var(--ln);text-align:center;color:var(--mu);font-size:11px;line-height:1.5}
 @media(max-width:480px){#ls{padding:16px}#ls>.lock-card{padding:24px 20px}}
+
+/* Early startup/runtime diagnostics */
+#notia-diagnostics{position:fixed;z-index:20000;left:16px;right:16px;bottom:16px;max-height:min(65vh,520px);overflow:auto;padding:16px 18px;border:1px solid #d97706;border-radius:12px;background:var(--pn,#fff);color:var(--tx,#222);box-shadow:0 16px 50px #0004;font:13px/1.5 "Segoe UI",sans-serif}
+#notia-diagnostics[hidden]{display:none!important}
+#notia-diagnostics .nd-head{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px}
+#notia-diagnostics .nd-head strong{color:#d97706}
+#notia-diagnostics p{overflow-wrap:anywhere;margin:8px 0}
+#notia-diagnostics details{margin:8px 0}
+#notia-diagnostics pre{max-height:190px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;border-radius:8px;background:var(--bg,#f4f4f4);font:11px/1.45 Consolas,monospace}
+#notia-diagnostics .nd-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+#notia-diagnostics button{min-height:34px}
