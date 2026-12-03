@@ -194,7 +194,7 @@ function geminiRank(chunks,question){
 }
 async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="low"){
  const url="https://api.groq.com/openai/v1/chat/completions";
- const payload={model:GROQ_MODEL,messages:[{role:"system",content:system},{role:"user",content:prompt}],max_completion_tokens:Math.max(512,Math.min(16000,maxTokens)),reasoning_effort:thinkingLevel==="medium"?"medium":"low"};
+ const payload={model:GROQ_MODEL,messages:[{role:"system",content:system},{role:"user",content:prompt}],max_completion_tokens:Math.max(512,Math.min(16000,maxTokens)),temperature:0.2,reasoning_effort:thinkingLevel==="medium"?"medium":"low"};
  let lastError=null;
  for(let attempt=0;attempt<3;attempt++){
   let response,data;
