@@ -91,3 +91,29 @@ try{TR.event.listen("open-file",e=>{LOCKED()?PEND=e.payload:openExt(e.payload)})
 I("take_open_file").then(p=>{if(p)LOCKED()?PEND=p:openExt(p)}).catch(()=>{});
 if(SEALED)lockScreen();else boot2();
 render();
+
+/* Keep unexpected runtime failures visible and recoverable instead of leaving a silent, broken-looking window. */
+(()=>{
+ let last="",lastAt=0,repeat=0;
+ function reportRuntimeError(message,source,line,col){
+  const now=Date.now(),key=String(message||"Unexpected application error");
+  if(key===last&&now-lastAt<10000)repeat++;else repeat=1;
+  last=key;lastAt=now;
+  console.error("[Notia runtime]",key,source||"",line||"",col||"");
+  let bar=document.querySelector("#runtime-error");
+  if(!bar){
+   bar=document.createElement("div");bar.id="runtime-error";
+   bar.innerHTML='<span id="runtime-error-text"></span><button type="button" id="runtime-retry">Reload Notia</button><button type="button" id="runtime-dismiss" aria-label="Dismiss">×</button>';
+   document.body.append(bar);
+   bar.querySelector("#runtime-retry").onclick=()=>location.reload();
+   bar.querySelector("#runtime-dismiss").onclick=()=>bar.remove();
+  }
+  const detail=key.length>180?key.slice(0,177)+"…":key;
+  bar.querySelector("#runtime-error-text").textContent="Notia hit an unexpected error"+(repeat>1?" ("+repeat+" times)":"")+": "+detail;
+ }
+ addEventListener("error",e=>reportRuntimeError(e.message,e.filename,e.lineno,e.colno));
+ addEventListener("unhandledrejection",e=>{
+  const reason=e.reason,message=reason?.message||String(reason||"Unexpected asynchronous error");
+  reportRuntimeError(message);
+ });
+})();
