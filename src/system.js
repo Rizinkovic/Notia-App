@@ -96,6 +96,7 @@ render();
 (()=>{
  let last="",lastAt=0,repeat=0;
  function reportRuntimeError(message,source,line,col){
+  try{if(typeof save==="function")save()}catch{}
   const now=Date.now(),key=String(message||"Unexpected application error");
   if(key===last&&now-lastAt<10000)repeat++;else repeat=1;
   last=key;lastAt=now;
