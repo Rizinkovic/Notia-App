@@ -172,7 +172,7 @@ function geminiRank(chunks,question){
 }
 async function geminiCall(key,system,prompt,maxTokens=1800,thinkingLevel="medium"){
  const url="https://generativelanguage.googleapis.com/v1beta/interactions";
- const payload={model:GEMINI_MODEL,system_instruction:system,input:prompt,store:false,generation_config:{temperature:1.0,thinking_level:thinkingLevel,max_output_tokens:maxTokens}};
+ const payload={model:GEMINI_MODEL,system_instruction:system,input:prompt,store:false,generation_config:{thinking_level:thinkingLevel,max_output_tokens:maxTokens}};
  let lastError=null;
  for(let attempt=0;attempt<4;attempt++){
   let response,data;
