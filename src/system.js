@@ -15,7 +15,19 @@ async function aesE(key,u8){const iv=rnd(12);return{iv,ct:new Uint8Array(await S
 const aesD=async(key,iv,ct)=>new Uint8Array(await SUB.decrypt({name:"AES-GCM",iv},key,ct)),cat8=(...a)=>{a=a.map(x=>typeof x=="string"?new TextEncoder().encode(x):x);const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let p=0;a.forEach(x=>{o.set(x,p);p+=x.length});return o};
 async function gz(u8,c){return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(c?new CompressionStream("gzip"):new DecompressionStream("gzip"))).arrayBuffer())}
 const mkdlg=(html,wire)=>new Promise(r=>{const d=document.createElement("dialog");d.innerHTML=html;document.body.append(d);d.q=x=>d.querySelector(x);d.onclose=()=>{const v=d.returnValue;d.remove();r(v)};wire(d);d.showModal()});
-const secretDlg=(msg,pin)=>new Promise(r=>{const d=document.createElement("dialog");d.innerHTML=`<p>${esc(msg)}</p><input type="password" id="sp" autocomplete="off" spellcheck="false" style="width:100%" ${pin?'inputmode="numeric" maxlength="5"':""}><div class="sg"><button class="pri" id="so">${t("ok")}</button><button id="sx">${t("cancel")}</button></div>`;document.body.append(d);let v=null;const fin=()=>{v=d.querySelector("#sp").value;d.close()};d.onclose=()=>{d.remove();r(v)};d.querySelector("#so").onclick=fin;d.querySelector("#sx").onclick=()=>{v=null;d.close()};d.querySelector("#sp").onkeydown=e=>e.key=="Enter"&&fin();d.showModal()});
+const secretDlg=(msg,pin)=>new Promise(resolve=>{
+ const d=document.createElement("dialog");
+ d.innerHTML="<p>"+esc(msg)+"</p><div class='lock-entry'><input type='password' id='sp' autocomplete='off' spellcheck='false' style='width:100%' "+(pin?'inputmode="numeric" maxlength="5"':"")+"><button type='button' id='spshow'>Show</button></div><div class='sg'><button class='pri' id='so'>"+t("ok")+"</button><button id='sx'>"+t("cancel")+"</button></div>";
+ document.body.append(d);let value=null;
+ const input=d.querySelector("#sp");
+ const finish=()=>{value=input.value;d.close()};
+ d.onclose=()=>{d.remove();resolve(value)};
+ d.querySelector("#so").onclick=finish;
+ d.querySelector("#sx").onclick=()=>{value=null;d.close()};
+ d.querySelector("#spshow").onclick=()=>{const visible=input.type==="text";input.type=visible?"password":"text";d.querySelector("#spshow").textContent=visible?"Show":"Hide";input.focus()};
+ input.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();finish()}};
+ d.showModal();setTimeout(()=>input.focus(),30);
+});
 // ---------- protected storage (whole database encrypted at rest when a PIN/password is set) ----------
 let K=null,GT=0,ACT=Date.now(),PEND=null,REM=false;const LOCKED=()=>SEALED&&!K&&!REM;const _sv=save;
 save=function(){if(LOCKED())return;if(db.lk&&K){try{localStorage.notia_pref=JSON.stringify({lang:db.lang,theme:db.theme,priv:PREF.priv})}catch{}clearTimeout(save.t);save.t=setTimeout(sealSave,150)}else _sv()};
@@ -55,7 +67,7 @@ function lockScreen(){
    const plain=await aesD(key,ub(h.iv),ub(h.c));
    const decoded=JSON.parse(new TextDecoder().decode(plain));
    if(!decoded||typeof decoded!=="object"||Array.isArray(decoded))throw new Error("invalid-database");
-   db=decoded;K=key;o.remove();after();
+   db=decoded;K=key;GT=Date.now();ACT=GT;o.remove();boot2();render();if(PEND){const pending=PEND;PEND=null;openExt(pending)}
   }catch(err){
    fails++;if(fails>=3)until=Date.now()+Math.min(60,2**(fails-2))*1000;
    console.warn("[Notia unlock]",err);
@@ -69,10 +81,30 @@ function lockScreen(){
  inp.oninput=()=>{count.textContent=pin?inp.value.length+"/5":"";msg.textContent="";if(pin&&inp.value.length===5)go()};
  setTimeout(()=>inp.focus(),50);
 }
-async function setupLock(){const v=await mkdlg(`<h3>🔒 ${t("lk_new")}</h3><p><label><input type="radio" name="ty" value="pin" checked> ${t("lk_pin")}</label><br><label><input type="radio" name="ty" value="pw"> ${t("lk_pw")}</label></p><input type="password" id="a1" autocomplete="off" spellcheck="false" style="width:100%"><br><br><input type="password" id="a2" placeholder="${t("lk_again")}" autocomplete="off" spellcheck="false" style="width:100%"><p><small>${t("lk_warn")}</small></p><div class="sg"><button class="pri" id="ok">${t("ok")}</button><button id="cx">${t("cancel")}</button></div>`,d=>{d.q("#ok").onclick=()=>d.close(JSON.stringify([d.q("input[name=ty]:checked").value,d.q("#a1").value,d.q("#a2").value]));d.q("#cx").onclick=()=>d.close("")});
-if(!v)return false;const[ty,a,b]=JSON.parse(v);if(a!=b||(ty=="pin"?!/^\d{5}$/.test(a):a.length<8)){toast(t("lk_mis"));return false}
-const salt=rnd(16),{key,ver}=await kdf(a,salt,IT);db.lk={...db.lk,s:b64(salt),it:IT,v:ver,ty};K=key;REM=false;GT=Date.now();save();render();return true}
-gate=()=>new Promise(async r=>{if(Date.now()-GT<3e5&&db.lk)return r(true);if(!db.lk)return r(await setupLock());const s=await secretDlg(t("lk_enter"),db.lk.ty=="pin");if(s==null)return r(false);const{ver}=await kdf(s,ub(db.lk.s),db.lk.it);if(ver==db.lk.v){GT=Date.now();r(true)}else{toast(t("lk_bad"));r(false)}});
+async function setupLock(){
+ const v=await mkdlg("<h3>🔒 "+t("lk_new")+"</h3><p><label><input type='radio' name='ty' value='pin' checked> "+t("lk_pin")+"</label><br><label><input type='radio' name='ty' value='pw'> "+t("lk_pw")+"</label></p><div class='lock-entry'><input type='password' id='a1' autocomplete='off' spellcheck='false' style='width:100%'><button type='button' id='a1show'>Show</button></div><br><div class='lock-entry'><input type='password' id='a2' placeholder='"+t("lk_again")+"' autocomplete='off' spellcheck='false' style='width:100%'><button type='button' id='a2show'>Show</button></div><p><small>"+t("lk_warn")+"</small></p><div class='sg'><button class='pri' id='ok'>"+t("ok")+"</button><button id='cx'>"+t("cancel")+"</button></div>",d=>{
+  d.q("#ok").onclick=()=>d.close(JSON.stringify([d.q("input[name=ty]:checked").value,d.q("#a1").value,d.q("#a2").value]));
+  d.q("#cx").onclick=()=>d.close("");
+  for(const id of ["a1","a2"])d.q("#"+id+"show").onclick=()=>{const input=d.q("#"+id),visible=input.type==="text";input.type=visible?"password":"text";d.q("#"+id+"show").textContent=visible?"Show":"Hide";input.focus()};
+  setTimeout(()=>d.q("#a1").focus(),30);
+ });
+ if(!v)return false;
+ const[ty,a,b]=JSON.parse(v);
+ if(a!==b||(ty==="pin"?!/^\d{5}$/.test(a):a.length<8)){toast(t("lk_mis"));return false}
+ const salt=rnd(16),{key,ver}=await kdf(a,salt,IT);
+ db.lk={...db.lk,s:b64(salt),it:IT,v:ver,ty};K=key;REM=false;GT=Date.now();ACT=GT;save();render();return true;
+}
+gate=async()=>{
+ if(db.lk&&Date.now()-GT<3e5)return true;
+ if(!db.lk)return setupLock();
+ const secret=await secretDlg(t("lk_enter"),db.lk.ty==="pin");
+ if(secret==null)return false;
+ try{
+  const{ver}=await kdf(secret,ub(db.lk.s),db.lk.it);
+  if(ver!==db.lk.v){toast(t("lk_bad"));return false}
+  GT=Date.now();ACT=GT;return true;
+ }catch(error){toast(t("lk_bad"));console.warn("[Notia password check]",error);return false}
+};
 hid=n=>db.cats.find(c=>c.id==n.cat)?.lk&&Date.now()-GT>=3e5;
 document.addEventListener("click",async e=>{const l=e.target.closest("[data-lk]");if(!l)return;const c=db.cats.find(z=>z.id==l.dataset.lk);if(!c||!await gate())return;c.lk=c.lk?0:1;if(c.lk){GT=0;if(cat==c.id||cur_()?.cat==c.id){cat="all";cur=null;open(null)}}save();render()});
 ["mousemove","keydown","click"].forEach(v=>addEventListener(v,()=>ACT=Date.now(),{passive:true}));
