@@ -101,22 +101,37 @@ async function geminiDocumentChunks(){
   let sections=[];
   if(R.kind==="pdf"){
    await R.tocReady?.catch(()=>{});
-   const pages=[];for(let n=1;n<=R.doc.numPages;n++){const page=await R.doc.getPage(n),tc=await page.getTextContent();pages.push({title:"Page "+n,text:geminiPDFText(tc),page:n})}
+   const pages=[];
+   for(let first=1;first<=R.doc.numPages;first+=8){
+    const count=Math.min(8,R.doc.numPages-first+1);
+    const batch=await Promise.all(Array.from({length:count},async(_,i)=>{const n=first+i,page=await R.doc.getPage(n),tc=await page.getTextContent();return{title:"Page "+n,text:geminiPDFText(tc),page:n}}));
+    pages.push(...batch);
+   }
    const outline=[];for(const item of R.toc||[]){try{const dest=typeof item.dest==="string"?await R.doc.getDestination(item.dest):item.dest;if(dest?.[0])outline.push({title:item.t||"Untitled section",page:await R.doc.getPageIndex(dest[0])+1,depth:item.d||0})}catch{}}
-   let heads=outline.filter(x=>x.depth===0);
-   if(heads.length<2&&outline.length){const depths=[...new Set(outline.map(x=>x.depth))].sort((a,b)=>a-b);const deeper=depths.find(depth=>outline.filter(x=>x.depth===depth).length>heads.length);if(deeper!==undefined)heads=outline.filter(x=>x.depth===deeper)}
+   const explicit=outline.filter(x=>/\b(?:chapter|chapitre)\b/i.test(x.title)&&geminiChapterNumberFromTitle(x.title)!=null);
+   const numbered=outline.filter(x=>geminiChapterNumberFromTitle(x.title)!=null&&!/^\s*(?:part|partie)\b/i.test(x.title));
+   let heads=[];
+   if(explicit.length>=2)heads=explicit;
+   else if(numbered.length>=2)heads=numbered;
+   else if(outline.length){
+    const counts=new Map();for(const item of outline)counts.set(item.depth,(counts.get(item.depth)||0)+1);
+    const depth=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)||b-a)[0];
+    heads=outline.filter(x=>x.depth===depth);
+   }
    heads.sort((a,b)=>a.page-b.page);
-   if(heads.length)sections=heads.map((x,i)=>({title:x.title,depth:x.depth,source:"Pages "+x.page+"–"+((heads[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,heads[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
-   else{const starts=[];for(const p of pages){const title=geminiHeadingFromText(p.text);if(title)starts.push({title,page:p.page})}
-    if(starts.length)sections=starts.map((x,i)=>({title:x.title,depth:0,source:"Pages "+x.page+"–"+((starts[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,starts[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
+   const starts=[];
+   for(const item of heads){const last=starts[starts.length-1];if(last&&last.page===item.page)last.title+=" / "+item.title;else starts.push({...item})}
+   if(starts.length)sections=starts.map((x,i)=>({title:x.title,depth:x.depth,source:"Pages "+x.page+"–"+((starts[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,starts[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
+   else{const detected=[];for(const page of pages){const title=geminiHeadingFromText(page.text);if(title)detected.push({title,page:page.page})}
+    if(detected.length)sections=detected.map((x,i)=>({title:x.title,depth:0,source:"Pages "+x.page+"–"+((detected[i+1]?.page||pages.length+1)-1),text:pages.slice(x.page-1,detected[i+1]?.page-1||pages.length).map(p=>p.text).join("\n")}));
     else sections=pages.map(p=>({title:p.title,source:p.title,text:p.text,depth:99}));
    }
   }else{
    const d=R.doc;
    if(Array.isArray(d.sections)&&d.sections.length>1)sections=d.sections.filter(s=>s.title!=="Document").map(s=>({title:s.title||"Untitled section",text:s.text||"",source:s.title||"Section",depth:0}));
    else{
-    const tocByIndex=new Map();for(const entry of d.toc||[]){if(Number.isInteger(entry.u)&&(!tocByIndex.has(entry.u)||(entry.d??99)<(tocByIndex.get(entry.u).d??99)))tocByIndex.set(entry.u,entry)}
-    sections=(d.txt||[]).map((value,i)=>{const entry=tocByIndex.get(i),heading=geminiHeadingFromText(value),title=entry?.t||heading||"Section "+(i+1);return{title,text:value||"",source:title,depth:entry?.d??0}});
+    const tocByIndex=new Map();for(const entry of d.toc||[]){if(!Number.isInteger(entry.u))continue;const list=tocByIndex.get(entry.u)||[];list.push(entry);tocByIndex.set(entry.u,list)}
+    sections=(d.txt||[]).map((value,i)=>{const entries=tocByIndex.get(i)||[],heading=geminiHeadingFromText(value),chapterEntry=entries.find(entry=>/\b(?:chapter|chapitre)\b/i.test(entry.t||"")),entry=chapterEntry||entries.find(item=>geminiChapterNumberFromTitle(item.t)!=null)||entries.slice().sort((a,b)=>(a.d??99)-(b.d??99))[0],title=heading||entry?.t||"Section "+(i+1);return{title,text:value||"",source:title,depth:entry?.d??0}});
    }
   }
   const chunks=[];for(const sec of sections){const sourceText=String(sec.text||"").trim();if(!sourceText)continue;const limit=12000;let start=0;while(start<sourceText.length){let end=Math.min(sourceText.length,start+limit);if(end<sourceText.length){const cut=sourceText.lastIndexOf("\n",end);if(cut>start+limit*.55)end=cut}chunks.push({title:sec.title,depth:sec.depth,source:sec.source,text:sourceText.slice(start,end)});start=end}}
