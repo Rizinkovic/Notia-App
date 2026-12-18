@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::{io::{Read, Write}, net::{IpAddr, TcpListener}, sync::atomic::{AtomicBool, Ordering}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
-use std::{path::Path, sync::Mutex};
+use std::{path::Path, sync::{Arc, Mutex}};
 use tauri::{menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent}, Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use qrcode::{QrCode, render::svg};
+
+mod bookxfer; // book transfer over Wi-Fi (shared with Notia Mobile); pure std, unit-tested on its own
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<String>> = Mutex::new(None);
@@ -246,6 +248,53 @@ fn receive_notes_start(app: tauri::AppHandle, token: String) -> Result<String, S
     Ok(format!("http://{}:{}{}", ip, port, route))
 }
 
+// ---- Books over Wi-Fi. The protocol lives in bookxfer.rs; these are the thin Tauri commands around it.
+// Received books are stored in Documents\Notia Library (a book received twice is stored once).
+fn library_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().document_dir().map_err(|e| e.to_string())?.join("Notia Library"))
+}
+
+// Desktop -> other device: serves one file at http://<ip>:<port>/<token>/book (the QR code holds that address).
+#[tauri::command]
+fn book_offer_start(app: tauri::AppHandle, path: String, token: String) -> Result<String, String> {
+    let ip = lan_ipv4()?;
+    let a = app.clone();
+    let (port, _name, _size) = bookxfer::start_offer(Path::new(&path), &token, Arc::new(move |n: String| { let _ = a.emit("book-served", n); }))?;
+    Ok(format!("http://{}:{}/{}/book", ip, port, token))
+}
+
+// Other device -> desktop: waits for a book POSTed to http://<ip>:<port>/<token>/book-inbox.
+#[tauri::command]
+fn book_receive_start(app: tauri::AppHandle, token: String) -> Result<String, String> {
+    let ip = lan_ipv4()?;
+    let dir = library_dir(&app)?;
+    let a = app.clone();
+    let port = bookxfer::start_inbox(&dir, &token, Arc::new(move |p: std::path::PathBuf, n: String| { let _ = a.emit("book-received", (p.display().to_string(), n)); }))?;
+    Ok(format!("http://{}:{}/{}/book-inbox", ip, port, token))
+}
+
+#[tauri::command]
+fn book_stop() { bookxfer::stop(); }
+
+// Pull from a link shown by the other device: first ask what it offers, then download it.
+#[tauri::command]
+async fn book_probe(url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || bookxfer::probe(&url)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn book_fetch(app: tauri::AppHandle, url: String) -> Result<(String, String), String> {
+    let dir = library_dir(&app)?;
+    let (p, n) = tauri::async_runtime::spawn_blocking(move || bookxfer::fetch(&url, &dir)).await.map_err(|e| e.to_string())??;
+    Ok((p.display().to_string(), n))
+}
+
+// Deletes a received file that the person decided not to keep. Only works inside Notia Library.
+#[tauri::command]
+fn book_discard(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    bookxfer::discard(&library_dir(&app)?, Path::new(&path))
+}
+
 #[tauri::command]
 fn qr_svg(text: String) -> Result<String, String> {
     let code = QrCode::new(text.as_bytes()).map_err(|e| e.to_string())?;
@@ -267,7 +316,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
-        .invoke_handler(tauri::generate_handler![save_file, read_file, bluetooth_send, share_start, share_notes_start, receive_notes_start, qr_svg, share_stop, take_open_file, privacy, backup_write, backup_list])
+        .invoke_handler(tauri::generate_handler![save_file, read_file, bluetooth_send, share_start, share_notes_start, receive_notes_start, qr_svg, book_offer_start, book_receive_start, book_stop, book_probe, book_fetch, book_discard, share_stop, take_open_file, privacy, backup_write, backup_list])
         .setup(|app| {
             let open = MenuItem::with_id(app, "show", "Open Notia", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

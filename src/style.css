@@ -54,3 +54,8 @@ dialog details{margin:8px 0;border-top:1px solid var(--ln);padding-top:6px}dialo
 body.fs aside,body.fs #list{display:none}body.fs #lib{padding:8px 12px}
 ::highlight(bs){background:#fde047;color:#000}
 @media print{#tbar,#ob,#fb,#meta{display:none!important}}
+/* books over Wi-Fi (transfer.js) */
+.btqr{background:#fff;padding:12px;border-radius:12px;width:min(300px,70vw);margin:12px auto}.btqr svg{width:100%;height:auto;display:block}
+#btd{max-width:480px}#btd .sg button.on{background:var(--ac);color:#fff}#btl{max-height:210px;overflow:auto}.btb{display:block;width:100%;text-align:left;margin:4px 0}
+.btu{display:block;text-align:center;word-break:break-all;user-select:all;opacity:.8}.btwait{text-align:center;opacity:.7}.btok{color:#16a34a;font-weight:600;text-align:center}.bterr{color:#dc2626}
+.btrl{max-height:50vh;overflow:auto}.btrow{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--ln)}
